@@ -198,6 +198,34 @@ test("a refusal after session replacement still exposes failure without reading 
 });
 
 
+test("live and final activity posts carry only events; silence creates no post and speech retains its text", async () => {
+	const h = harness(async args => stored(String(args.phase)));
+	const t = { revision: 1, completionNeutral: false, posts: 0, lastPostAt: 0,
+		trailDelivery: new TrailDeliveryState(), trailPostFence: new TrailPostFence(), canPost: h.capturePostAuthority(),
+		tracker: { userKind: "remote", lastAssistantText: "", pendingBackgroundTasks: () => [] },
+		receiptBatch: { deferTrail: () => false, suppressEmptyFallback: () => false }, commandTurnId: "command", commandMessageId: "source",
+		trail: { events: () => events } };
+	const events: Record<string, unknown>[] = [];
+	h.setTurn(t); t.trailDelivery.markDirty(); h.trailTick();
+	await h.postSegmentAnswer(t, null, "run_end", true);
+	assert.equal(h.requests.length, 0);
+	events.push({ seq: 1, kind: "domain", name: "create_task", status: "running" });
+	h.trailTick(); await t.trailPostFence.drain();
+	assert.deepEqual(h.requests[0]?.trail_events, events);
+	events[0] = { ...events[0], status: "ok" }; t.trailDelivery.markDirty();
+	await h.postSegmentAnswer(t, null, "run_end", true);
+	assert.equal(h.requests.length, 2);
+	for (const post of h.requests) {
+		assert.equal(post.phase, "trail"); assert.equal(post.command_turn_id, "command");
+		assert.equal("message" in post || "work_trail" in post, false);
+	}
+	assert.deepEqual(h.requests[1]?.trail_events, events);
+	h.context.settlePlan = { kind: "final", message: "Task created." };
+	assert.equal(await h.postSegmentAnswer(t, null, "run_end", true), true);
+	assert.equal(h.requests[2]?.message, "Task created."); assert.equal(h.requests[2]?.complete_turn, true);
+	assert.equal("work_trail" in h.requests[2]!, false);
+});
+
 test("settle does not replay a failed dirty trail or mark it clean", async () => {
 	const h = harness(async () => { throw new Error("must not replay"); });
 	const trailDelivery = new TrailDeliveryState();
@@ -272,7 +300,7 @@ test("a sessionless automation trail posts through its connection, and with no b
 	const h = harness(async () => roomless);
 	h.setTurn({ requestKind: "automation" });
 	h.active.bond = { connectionId: "connection", sessionId: undefined as never, connectionCapability: "secret-capability" };
-	assert.equal(await h.postToSession("trail text", { phase: "trail", workTrail: "trail text" }), true);
+	assert.equal(await h.postToSession(undefined, { phase: "trail", trailEvents: [{ seq: 1, kind: "domain" }] }), true);
 	assert.equal(h.requests.length, 1);
 	assert.equal(h.requests[0]!.connection_id, "connection");
 	assert.equal(h.requests[0]!.phase, "trail");
@@ -281,7 +309,7 @@ test("a sessionless automation trail posts through its connection, and with no b
 	const unbonded = harness(async () => roomless);
 	unbonded.setTurn({ requestKind: "automation" });
 	unbonded.context.getBond = () => null as never;
-	assert.equal(await unbonded.postToSession("trail text", { phase: "trail", workTrail: "trail text" }), false);
+	assert.equal(await unbonded.postToSession(undefined, { phase: "trail", trailEvents: [{ seq: 1, kind: "domain" }] }), false);
 	assert.equal(unbonded.requests.length, 0);
 	assert.equal(unbonded.warnings.length, 1);
 });

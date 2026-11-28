@@ -218,10 +218,7 @@ export function readNoticeReplyRefusal(
 			data = row(JSON.parse(text));
 		} catch { /* A refusal before anything was read is plain text. */ }
 	}
-	const hasStructuredDetails = Boolean(
-		data && Object.keys(data).some((key) => key !== "delivery" && key !== "error"),
-	);
-	const structured = hasStructuredDetails && data ? { ...data } : undefined;
+	const structured = data && Object.keys(data).length > 0 ? { ...data } : undefined;
 	const delivery = row(data?.delivery);
 	if (delivery?.status === "rejected" && typeof delivery.reason === "string" && delivery.reason) {
 		return {

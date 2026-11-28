@@ -385,6 +385,8 @@ interface PumpState {
 	busy: boolean;
 	/** Mechanical wake/work subject for the active run or owned background work (2145bd84). */
 	workSubject: WorkSubject | null;
+	/** While pickup establishes this terminal attempt, presence must not open a competing one. */
+	admittingTerminal?: NonCommandWorkSubject;
 	/** True after clearing a non-null workSubject on idle until one idle update acknowledges it. */
 	workSubjectNeedsClear: boolean;
 	stop: boolean;
@@ -1529,6 +1531,10 @@ async function reportWorkSubjectPickup(workSubject: NonCommandWorkSubject, still
 	}
 }
 
+function terminalAdmissionPending(active: PumpState): boolean {
+	return active.admittingTerminal !== undefined && active.admittingTerminal === active.workSubject;
+}
+
 function startWorkSubjectPickup(t: TurnState, workSubject: NonCommandWorkSubject): void {
 	// Never call non-command `report_pickup({ work_subject })` while a room command
 	// attempt is still working (directly on this turn or parked waiting on background
@@ -1554,6 +1560,15 @@ function startWorkSubjectPickup(t: TurnState, workSubject: NonCommandWorkSubject
 		}
 		return attemptId;
 	});
+	const active = pump;
+	if (active && !active.bond.sessionId && workSubject.kind === "terminal") {
+		active.admittingTerminal = workSubject;
+		void t.workSubjectPickupReady.finally(() => {
+			if (active.admittingTerminal !== workSubject) return;
+			delete active.admittingTerminal;
+			if (pump === active && active.busy && t.canPost() && t.revision === revision && active.workSubject === workSubject) void beatBusy(true);
+		});
+	}
 }
 
 async function reportComplete(reason: string, commandTurnId?: string, commandMessageId?: string, commandTurnUnbound = false, interaction?: ExactInteractionContinuationIdentity, prePersistenceFailure = false, stillCurrent: () => boolean = () => true, localAttemptId?: string): Promise<boolean> {
@@ -2209,7 +2224,7 @@ async function beatBusy(busy: boolean, agentStats?: AgentStatsReport | null): Pr
 		return;
 	}
 	const resolved = await resolveToken();
-	if (!resolved) return;
+	if (!resolved || active !== pump || active.stop || busy !== active.busy || (busy && terminalAdmissionPending(active))) return;
 	const refusal = usageRefusal.statusField(Date.now());
 	const subjectField = workSubjectWireField(busy, active.workSubject, active.workSubjectNeedsClear);
 	try {
@@ -3903,7 +3918,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 					...(interactionEventAck && (active.busy || active.runtimeOccupancy.isBusy()) ? { catch_up: true } : {}),
 					// Generic busy projection is forbidden for exact interaction attempts;
 					// their lease is refreshed with report_keepalive and exact tuple.
-					...(!activeInteractionRun(active) ? { busy: active.busy, progress_marker: currentProgressMarker(), ...pollWorkSubject } : {}),
+					...(!activeInteractionRun(active) && !terminalAdmissionPending(active) ? { busy: active.busy, progress_marker: currentProgressMarker(), ...pollWorkSubject } : {}),
 					listener_armed: true,
 					agent_name: AGENT_NAME,
 					agent_stats: runtimeAgentStats(ctx),
@@ -4938,10 +4953,11 @@ export default function (pi: ExtensionAPI) {
 	};
 	const currentBackgroundScope = (): BackgroundWorkScope | null => {
 		const active = pump;
-		if (!active || active.stop || !active.bond.sessionId || !active.bond.speechAttachmentId ||
-			lastCtx?.sessionManager.getSessionId() !== active.localSessionId) return null;
-		return { nativeSessionId: active.localSessionId, connectionId: active.bond.connectionId,
-			sessionId: active.bond.sessionId, attachmentId: active.bond.speechAttachmentId };
+		if (!active || active.stop || lastCtx?.sessionManager.getSessionId() !== active.localSessionId) return null;
+		const { connectionId, sessionId, speechAttachmentId } = active.bond;
+		const base = { nativeSessionId: active.localSessionId, connectionId };
+		if (!sessionId) return { ...base, sessionId: null, attachmentId: speechAttachmentId ?? null };
+		return speechAttachmentId ? { ...base, sessionId, attachmentId: speechAttachmentId } : null;
 	};
 	type PendingOffer = { offer: CommandOffer; scope: CommandOfferScope; run: ExactInteractionRun; epoch: number;
 		materialised: MaterialisedAttachment[]; budgetUsed: number; preparing: Promise<void>; ready: Record<string, unknown> | null };
@@ -4964,7 +4980,7 @@ export default function (pi: ExtensionAPI) {
 	pi_offerAlreadyAborted = source => offerBudget.has(source);
 	pi_offerCanonicalReceived = commands => {
 		const scope = currentBackgroundScope();
-		if (!scope) return;
+		if (!scope?.sessionId) return;
 		try { for (const command of commands) offerBudget.received(command.id, scope, (type, data) => pi.appendEntry(type, data)); }
 		catch { debug("command offer preparation failed", { errorPresent: true }); } // never replay an accepted send for a journal failure
 	};
@@ -4989,7 +5005,7 @@ export default function (pi: ExtensionAPI) {
 		let ownedState: PendingOffer | null = null;
 		try {
 			const scope = currentBackgroundScope();
-			if (!scope || pump !== active || active.stop) return;
+			if (!scope?.sessionId || pump !== active || active.stop) return;
 			const parsed = parseCommandOfferPoll(payload, scope);
 			if (!parsed.supported) return;
 			if (parsed.stale) { void clearOffer(); signalWake(active); }
@@ -5165,7 +5181,7 @@ export default function (pi: ExtensionAPI) {
 		lastSubagentFleetSignature = null;
 		observationScope = scope;
 		void clearOffer();
-		offerBudget.bind(scope, lastCtx?.sessionManager.getBranch() ?? []);
+		offerBudget.bind(scope?.sessionId ? scope : null, lastCtx?.sessionManager.getBranch() ?? []);
 		restoringBackground = true;
 		try {
 			backgroundObserver.bind(key);
@@ -5875,6 +5891,7 @@ export default function (pi: ExtensionAPI) {
 				turn.workSubject = undefined;
 				turn.workSubjectPickupSent = false;
 				turn.workSubjectPickupReady = undefined;
+				turn.workSubjectAttemptId = undefined;
 				turn.tellPerson = undefined;
 				turn.requestKind = segmentKind ?? "untyped";
 				turn.tracker.userMessage(text, { customType });

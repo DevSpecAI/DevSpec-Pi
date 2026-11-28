@@ -257,6 +257,7 @@ class ScriptedDevspec {
 	readonly calls: Call[] = [];
 	attachedSessionId: string | null = ROOM_SESSION;
 	failNonCommandPickup = false;
+	terminalPickupGate?: Promise<void>;
 	private pollQueue: Array<Record<string, unknown>> = [];
 	private dispatchesById = new Map<string, unknown>();
 
@@ -355,6 +356,7 @@ class ScriptedDevspec {
 					});
 				}
 				if (name === "report_pickup") {
+					if ((args?.work_subject as { kind?: string })?.kind === "terminal") await this.terminalPickupGate;
 					if (this.failNonCommandPickup && args?.work_subject) {
 						return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "temporary pickup failure", retryable: true }) }] };
 					}
@@ -816,6 +818,44 @@ test("automation_run wake reports automation_run work_subject, streams trail, an
 	});
 	const trailPosts = srv.callsOf("post_session_message");
 	assert.equal(trailPosts.length, 0, "automation_run posts zero phase:trail Technical details");
+});
+
+test("a terminal without a room keeps its exact attempt until the second non-waking shell job ends", async () => {
+	srv.attachedSessionId = null;
+	const pi = await loadRemote();
+	await pi.start();
+	pi.setIdle(false);
+	let admit!: () => void;
+	srv.terminalPickupGate = new Promise<void>(resolve => { admit = resolve; });
+	await pi.run("input", { source: "interactive", text: "start two local jobs" });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: "start two local jobs" } });
+	await until(() => srv.callsOf("report_pickup").length === 1, 2000, "terminal pickup in flight");
+	try {
+		const polls = srv.callsOf("poll_connection").length;
+		srv.wake();
+		await until(() => srv.callsOf("poll_connection").length > polls, 2000, "poll still serves ingress during pickup");
+		assert.equal(srv.calls.some(c => c.name !== "report_pickup" && c.args?.busy === true && (c.args?.work_subject as {kind?: string})?.kind === "terminal"), false);
+	} finally { admit(); }
+	for (const id of ["first", "last"]) {
+		await pi.run("tool_execution_start", { toolCallId: id, toolName: "bg_run", args: {} });
+		await pi.run("tool_execution_end", { toolCallId: id, toolName: "bg_run", isError: false,
+			result: { details: { task: { id, startTime: 1000, status: "running", notifyOnCompletion: false, triggerOnCompletion: false } } } });
+	}
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	const terminal = (id: string) => pi.emitBus("pi-background-tasks:terminal:v1", {
+		schema_version: "pi-background-tasks.extension-terminal.v1", task: { id, startTime: 1000, status: "completed" },
+	});
+	terminal("first");
+	const index = srv.callsOf("poll_connection").length;
+	srv.wake();
+	await until(() => srv.callsOf("poll_connection").slice(index).some(c => c.args?.busy === true && (c.args.work_subject as { kind?: string })?.kind === "terminal"), 2000, "one remaining job still Working");
+	assert.equal(srv.callsOf("report_complete").length, 0);
+	terminal("last");
+	await until(() => srv.callsOf("heartbeat_connection").some(c => c.args?.busy === false && c.args?.work_subject === null), 2000, "idle after last job");
+	assert.equal(srv.callsOf("report_pickup").length, 1);
+	assert.deepEqual(srv.callsOf("report_complete").map(c => c.args?.attempt_id), ["00000000-0000-4000-8000-000000000001"]);
 });
 
 test("terminal prompt (attached vs sessionless), room command, and offline heartbeat follow exact work_subject rules", async () => {

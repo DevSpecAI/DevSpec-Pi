@@ -2,12 +2,10 @@ import { projectBackgroundTask, type ObservedBackgroundTask } from "./background
 
 /** Non-context session entries: observation only, never executable authority. */
 export const BACKGROUND_WORK_ENTRY = "devspec-background-observation";
-export interface BackgroundWorkScope {
-	nativeSessionId: string;
-	connectionId: string;
-	sessionId: string;
-	attachmentId: string;
-}
+export type BackgroundWorkScope = { nativeSessionId: string; connectionId: string } & (
+	| { sessionId: string; attachmentId: string }
+	| { sessionId: null; attachmentId: string | null }
+);
 export interface BackgroundWorkEntry {
 	version: 1;
 	scope: BackgroundWorkScope;
@@ -38,7 +36,11 @@ function parseEntry(value: unknown): BackgroundWorkEntry | null {
 		Object.keys(row).some(key => !["version", "scope", "task"].includes(key)) ||
 		Object.keys(scope).some(key => !(scopeFields as readonly string[]).includes(key)) ||
 		Object.keys(task).some(key => !["id", "startTime", "state"].includes(key)) ||
-		scopeFields.some(field => typeof scope[field] !== "string" || !scope[field] || (scope[field] as string).length > 256)) return null;
+		scopeFields.some(field => {
+			const value = scope[field];
+			if (scope.sessionId === null && (field === "sessionId" || field === "attachmentId") && value === null) return false;
+			return typeof value !== "string" || !value || value.length > 256;
+		})) return null;
 	const projected = projectBackgroundTask({ id: task.id, startTime: task.startTime, status: task.state === "unknown" ? "running" : task.state });
 	if (!projected) return null;
 	if (task.state === "unknown") projected.state = "unknown";

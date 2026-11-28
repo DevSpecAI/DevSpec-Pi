@@ -82,11 +82,14 @@ test("a notice segment that ends on a tool call or an abort posts nothing", asyn
 	}
 });
 
-test("a refused notice reply is shown in the terminal with DevSpec's reason", async () => {
+test("a refused notice reply is shown in the terminal with DevSpec's reason and structured delivery receipt", async () => {
 	const h = harness({ refuse: "not_attached" });
 	await h.hooks.message_end({ message: assistant("Your duplicate is closed.", "stop") }, {});
 	await h.api.postSegmentAnswer(h.t, null, "run_end", true);
-	assert.deepEqual(h.warnings, ["DevSpec: The reply to the DevSpec notice was not posted to the room (not_attached). Refused: not_attached."]);
+	const expectedPayload = { delivery: { status: "rejected", reason: "not_attached", retryable: false }, error: "Refused: not_attached." };
+	assert.deepEqual(h.warnings, [
+		`DevSpec: The reply to the DevSpec notice was not posted to the room (not_attached). Refused: not_attached. Details: ${JSON.stringify(expectedPayload)}`,
+	]);
 });
 
 test("settled-housekeeping notice receipts emit no fallback chat bubble and no warning when all findings were resolved", async () => {

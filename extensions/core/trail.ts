@@ -239,21 +239,14 @@ export class TrailBuilder {
 		this.curText = -1;
 	}
 
-	/** Cumulative snapshots from message_update/message_end — replace the
-	 *  CURRENT round's entry, never append to it. */
-	setThinking(thinking: string): void {
-		const t = thinking.trim();
-		if (!t) return;
-		if (this.curThinking >= 0) {
-			(this.entries[this.curThinking] as { kind: "thinking"; text: string; seq: number }).text = t;
-		} else {
-			this.curThinking = this.entries.push({
-				kind: "thinking",
-				text: t,
-				seq: this.nextSeq++,
-				occurredAt: new Date().toISOString(),
-			}) - 1;
-		}
+	/**
+	 * Technical details / raw reasoning is retired for connected coding agents
+	 * (decision 0c496777, item 2145bd84): never record or transmit model thinking
+	 * to the server or database.
+	 */
+	setThinking(_thinking: string): void {
+		// Deliberately ignored: only structured Significant activity (`tool`, `domain`,
+		// `subagent`) is retained for Activity.
 	}
 
 	setText(text: string): void {

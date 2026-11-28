@@ -88,16 +88,20 @@ test("extractText handles string and block content", () => {
 	assert.equal(extractText({ content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }), "a\nb");
 });
 
-test("TrailBuilder renders thinking, text, and tools with statuses", () => {
+test("TrailBuilder drops model thinking (decision 0c496777) and renders text and tools with statuses", () => {
 	const t = new TrailBuilder();
 	assert.ok(t.isEmpty());
 	t.setThinking("let me think");
+	assert.ok(t.isEmpty(), "thinking alone must never populate trail entries");
+	assert.deepEqual(t.events(), []);
+	assert.equal(t.render(), "");
 	t.setText("working on it");
 	t.toolStart("tool-1", "bash", { command: "npm test" });
 	t.toolEnd("tool-1", "bash", true, { content: [{ type: "text", text: "12 passing" }] });
 	t.toolStart("tool-2", "read", { path: "a.ts" }); // left open
 	const out = t.render();
-	assert.match(out, /> 💭 let me think/);
+	assert.ok(!out.includes("let me think"), "thinking must never be rendered");
+	assert.ok(!out.includes("💭"), "thinking glyph must never be rendered");
 	assert.match(out, /working on it/);
 	assert.match(out, /✔ `bash` — `npm test`/);
 	assert.ok(!out.includes("12 passing"));
@@ -114,26 +118,17 @@ test("TrailBuilder truncates very long trails from the head", () => {
 	assert.ok(out.startsWith("…"));
 });
 
-test("TrailBuilder thinking renders prefix-stable as the trace grows (item 9b7455df)", () => {
-	// The server merges cumulative snapshots by prefix-replace; that only works
-	// if a growing thinking trace is always a strict prefix of its next render.
+test("TrailBuilder never emits thinking events across repeated snapshots (decision 0c496777)", () => {
 	const t = new TrailBuilder();
 	t.setThinking("the plan is");
-	const s1 = t.render();
 	t.setThinking("the plan is to refactor the pump");
-	const s2 = t.render();
-	assert.ok(s2.startsWith(s1), `expected prefix-stable render:\n${s1}\n---\n${s2}`);
-	// Across the 800-char cap boundary the ellipsis trails outside the variable
-	// region, so stability holds there too.
-	t.setThinking("x".repeat(799));
-	const c1 = t.render();
 	t.setThinking("x".repeat(801));
-	const c2 = t.render();
-	assert.ok(c2.startsWith(c1), `expected prefix-stable render across the cap`);
-	assert.ok(c2.endsWith("…"));
+	assert.deepEqual(t.events(), []);
+	assert.equal(t.render(), "");
+	assert.equal(t.render(undefined, false), "");
 });
 
-test("TrailBuilder accumulates EVERY round of a run in order (cc9e8c43)", () => {
+test("TrailBuilder accumulates EVERY round of a run in order (cc9e8c43) without thinking", () => {
 	// pi fires turn_start per LLM round, each round its own assistant message.
 	// beginAssistantMessage (wired to message_start AND message_end) opens fresh
 	// entries per round, so a long tool-looping run keeps its whole history.
@@ -153,23 +148,22 @@ test("TrailBuilder accumulates EVERY round of a run in order (cc9e8c43)", () => 
 	t.setText("done — here is what changed");
 
 	const out = t.render();
-	const iThink1 = out.indexOf("first I search");
+	assert.ok(!out.includes("first I search") && !out.includes("now I edit"), "thinking must never appear");
 	const iText1 = out.indexOf("looking into it");
 	const iBash = out.indexOf("✔ `bash`");
-	const iThink2 = out.indexOf("now I edit");
 	const iEdit = out.indexOf("✔ `edit`");
 	const iFinal = out.indexOf("done — here is what changed");
-	assert.ok(iThink1 !== -1 && iText1 !== -1 && iBash !== -1 && iThink2 !== -1 && iEdit !== -1 && iFinal !== -1, `all rounds present:\n${out}`);
-	assert.ok(iThink1 < iText1 && iText1 < iBash && iBash < iThink2 && iThink2 < iEdit && iEdit < iFinal, `chronological order:\n${out}`);
+	assert.ok(iText1 !== -1 && iBash !== -1 && iEdit !== -1 && iFinal !== -1, `all rounds present:\n${out}`);
+	assert.ok(iText1 < iBash && iBash < iEdit && iEdit < iFinal, `chronological order:\n${out}`);
 });
 
-test("without a round boundary, snapshots still replace in place (no duplication)", () => {
+test("without a round boundary, text snapshots still replace in place (no duplication)", () => {
 	// Defensive: if neither message_start nor message_end fires (an unforeseen
 	// mode), behaviour degrades to the old last-round-wins — never duplicated
 	// content.
 	const t = new TrailBuilder();
-	t.setThinking("round one");
-	t.setThinking("round two");
+	t.setText("round one");
+	t.setText("round two");
 	const out = t.render();
 	assert.ok(!out.includes("round one"));
 	assert.ok(out.includes("round two"));
@@ -574,21 +568,21 @@ test("TrailBuilder.events emits stable seqs and classifies domain tools", () => 
 	});
 	t.toolStart("tool-2", "bash", { command: "npm test" });
 	const events = t.events();
-	assert.equal(events[0]?.kind, "thinking");
+	assert.equal(events.some((ev) => ev.kind === "thinking"), false);
+	assert.equal(events[0]?.kind, "domain");
 	assert.equal(events[0]?.seq, 1);
-	assert.equal(events[1]?.kind, "domain");
-	if (events[1]?.kind === "domain") {
-		assert.equal(events[1].domain, "task");
-		assert.equal(events[1].status, "ok");
-		assert.equal(events[1].title, "Trail UI");
-		assert.equal(typeof events[1].durationMs, "number");
+	if (events[0]?.kind === "domain") {
+		assert.equal(events[0].domain, "task");
+		assert.equal(events[0].status, "ok");
+		assert.equal(events[0].title, "Trail UI");
+		assert.equal(typeof events[0].durationMs, "number");
 	}
-	assert.equal(events[2]?.kind, "tool");
-	if (events[2]?.kind === "tool") {
-		assert.equal(events[2].status, "running");
-		assert.equal(events[2].name, "bash");
-		assert.equal(events[2].correlationId, "tool-2");
-		assert.ok(events[2].occurredAt);
+	assert.equal(events[1]?.kind, "tool");
+	if (events[1]?.kind === "tool") {
+		assert.equal(events[1].status, "running");
+		assert.equal(events[1].name, "bash");
+		assert.equal(events[1].correlationId, "tool-2");
+		assert.ok(events[1].occurredAt);
 	}
 });
 
@@ -677,14 +671,15 @@ test("structured Activity excludes assistant speech and captures nested subagent
 	const events = t.events();
 	assert.ok(!JSON.stringify(events).includes(secret));
 	assert.equal(events.some((event) => event.kind === "text"), false);
+	assert.equal(events.some((event) => event.kind === "thinking"), false);
 	assert.doesNotMatch(t.render(undefined, false), /I understand/);
-	assert.equal(events[0]?.kind, "thinking");
-	assert.equal(events[1]?.kind, "subagent");
-	if (events[1]?.kind === "subagent") {
-		assert.equal(events[1].children.length, 2);
-		assert.equal(events[1].children[0]?.model, "gpt-5.6-sol");
-		assert.equal(events[1].children[0]?.agent, "contracts");
-		assert.equal(events[1].summary, "1 of 2 agents active");
+	assert.doesNotMatch(t.render(undefined, false), /Inspecting the activity contract/);
+	assert.equal(events[0]?.kind, "subagent");
+	if (events[0]?.kind === "subagent") {
+		assert.equal(events[0].children.length, 2);
+		assert.equal(events[0].children[0]?.model, "gpt-5.6-sol");
+		assert.equal(events[0].children[0]?.agent, "contracts");
+		assert.equal(events[0].summary, "1 of 2 agents active");
 	}
 });
 

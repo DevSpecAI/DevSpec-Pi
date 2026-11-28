@@ -118,7 +118,7 @@ test("reportTerminalError posts phase error with complete_turn and identity, no 
 	assert.equal(post.opts.completeTurn, true);
 	assert.equal(post.opts.commandTurnId, "command");
 	assert.equal(post.opts.commandMessageId, "input");
-	assert.ok(typeof post.opts.workTrail === "string" && (post.opts.workTrail as string).includes("npm test"));
+	assert.equal(post.opts.workTrail, undefined, "retired Technical details work_trail is never sent");
 	assert.ok(Array.isArray(post.opts.trailEvents) && (post.opts.trailEvents as unknown[]).length > 0);
 	assert.ok(post.message.includes("Insufficient balance"));
 	assert.deepEqual(h.forgotten, [["command", "input"]]);

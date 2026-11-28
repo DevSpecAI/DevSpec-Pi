@@ -1230,3 +1230,69 @@ test("failed non-command pickup with owned background job still clears busy and 
 	);
 	assert.equal(srv.callsOf("report_complete").length, 0, "must never emit unscoped report_complete when pickup opened no server attempt");
 });
+
+test("ordinary foreground room command sends zero model thinking or raw work_trail while spoken reply, Significant activity, and Working still arrive (decision 0c496777)", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	srv.enqueuePoll({
+		...canonicalPoll({ senderStyleNegotiated: true }),
+		session_id: ROOM_SESSION,
+		attached_at: "2026-11-28T00:00:00.000Z",
+		speech_attachment_id: "att-1",
+	});
+	await until(() => pi.sentUserMessages.length === 1, 2_000, "room command delivered");
+	const cmdMsg = pi.sentUserMessages[0]!;
+	pi.setIdle(false);
+	await pi.run("before_agent_start", { prompt: cmdMsg });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: cmdMsg } });
+	await pi.run("message_start", { message: { role: "assistant", content: [] } });
+
+	// Two consecutive foreground assistant updates carrying distinct synthetic thinking markers.
+	await pi.run("message_update", {
+		message: { role: "assistant", content: [{ type: "thinking", thinking: "SYNTHETIC_THINKING_MARKER_ONE" }] },
+	});
+	await pi.run("message_update", {
+		message: { role: "assistant", content: [{ type: "thinking", thinking: "SYNTHETIC_THINKING_MARKER_TWO" }] },
+	});
+	// A real Significant activity action (creating a task) plus a spoken final reply.
+	await pi.run("tool_execution_start", { toolCallId: "dom-1", toolName: "create_task", args: { title: "Verify activity" } });
+	await pi.run("tool_execution_end", {
+		toolCallId: "dom-1",
+		toolName: "create_task",
+		result: { content: [{ type: "text", text: JSON.stringify({ id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", title: "Verify activity" }) }] },
+		isError: false,
+	});
+	await pi.run("message_end", {
+		message: {
+			role: "assistant",
+			stopReason: "stop",
+			content: [
+				{ type: "thinking", thinking: "SYNTHETIC_THINKING_MARKER_TWO" },
+				{ type: "text", text: "Logged the task and verified the room status." },
+			],
+		},
+	});
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+
+	await until(
+		() => srv.callsOf("post_session_message").some((c) => String(c.args?.message ?? "").includes("Logged the task")),
+		2_000,
+		"spoken reply delivered",
+	);
+	const allPosts = srv.callsOf("post_session_message");
+	const serializedPosts = JSON.stringify(allPosts);
+	assert.equal(serializedPosts.includes("SYNTHETIC_THINKING_MARKER_ONE"), false, "first thinking marker must never be transmitted");
+	assert.equal(serializedPosts.includes("SYNTHETIC_THINKING_MARKER_TWO"), false, "second thinking marker must never be transmitted");
+	for (const post of allPosts) {
+		assert.equal(post.args?.work_trail, undefined, "retired work_trail must never be transmitted");
+		const events = Array.isArray(post.args?.trail_events) ? (post.args.trail_events as Array<{ kind?: string }>) : [];
+		assert.equal(events.some((e) => e.kind === "thinking"), false, "no thinking trail_events may be transmitted");
+	}
+	assert.ok(
+		allPosts.some((p) => Array.isArray(p.args?.trail_events) && (p.args.trail_events as Array<{ kind?: string }>).some((e) => e.kind === "domain")),
+		"Significant activity domain event must still arrive",
+	);
+	assert.ok(srv.callsOf("heartbeat_connection").some((c) => c.args?.busy === true), "Working state must still be reported");
+});

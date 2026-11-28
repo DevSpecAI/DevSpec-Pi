@@ -1661,7 +1661,7 @@ async function reportTerminalError(t: TurnState, agentStats: AgentStatsReport | 
 	let errorRefusal: PostSessionRefusal | undefined;
 	const stored = await postToSession(message, {
 		...identity, phase: "error", completeTurn: true, isCurrent: t.canPost,
-		workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined,
+		trailEvents: finalEvents, agentStats: agentStats ?? undefined,
 		callerSurfacesRefusal: true,
 		onReceipt: (status, refusal) => {
 			receipt = status;
@@ -1864,7 +1864,7 @@ async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | nu
 		const stored = await postToSession(plan.message, {
 			phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId,
 			commandTurnUnbound: isCommandTurnUnbound(t), localTurn, interaction: interactionIdentity(t.interaction),
-			workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined,
+			trailEvents: finalEvents, agentStats: agentStats ?? undefined,
 			callerSurfacesRefusal: true,
 			onReceipt: (s, r) => {
 				if (s !== "stored" && s !== "idempotently_stored") status = s;
@@ -1890,7 +1890,7 @@ async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | nu
 		const answerStored = await postToSession(plan.answer, {
 			phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId,
 			commandTurnUnbound: isCommandTurnUnbound(t), localTurn: true, interaction: interactionIdentity(t.interaction),
-			workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined,
+			trailEvents: finalEvents, agentStats: agentStats ?? undefined,
 			callerSurfacesRefusal: true,
 			onReceipt: (s, r) => {
 				if (s !== "stored" && s !== "idempotently_stored") answerStatus = s;
@@ -5949,10 +5949,10 @@ export default function (pi: ExtensionAPI) {
 		if (!turn) return;
 		const msg = event.message as { role?: string } | undefined;
 		if (msg?.role !== "assistant") return;
-		const { text, thinking } = extractAssistantParts(event.message);
-		turn.trail.setThinking(thinking);
+		const { text } = extractAssistantParts(event.message);
+		// Model thinking/reasoning is retired for connected agents (decision 0c496777)
+		// and never sent to DevSpec; only tool/domain/subagent events mark the trail dirty.
 		turn.trail.setText(text);
-		turn.trailDelivery.markDirty();
 	});
 
 	pi.on("message_end", (event, ctx) => {
@@ -5981,7 +5981,7 @@ export default function (pi: ExtensionAPI) {
 			// streams live in the TUI, but headless modes (RPC/print/SDK) emit
 			// no deltas — this keeps the trail complete there (flushed at
 			// settle) without double-posting in the TUI (cumulative snapshots).
-			const { text, thinking, hasToolCalls, stopReason, errorMessage } = extractAssistantParts(event.message);
+			const { text, hasToolCalls, stopReason, errorMessage } = extractAssistantParts(event.message);
 			// Terminal provider failure (402 out-of-credit, auth, exhausted
 			// retries…): pi persists it exactly once (auto-retry omits the
 			// intermediate attempts) and it is never an answer, so capture the
@@ -5993,11 +5993,9 @@ export default function (pi: ExtensionAPI) {
 			// The last assistant message decides a notice run's reply (6aad2b46).
 			if (turn.noticeReply) turn.noticeReply.finalText = noticeReplyFinalText({ text, stopReason });
 			turn.receiptBatch.noteAssistantText(text, turn.revision);
-			turn.trail.setThinking(thinking);
 			turn.trail.setText(text);
 			// Round sealed: the next deltas open fresh entries (cc9e8c43).
 			turn.trail.beginAssistantMessage();
-			turn.trailDelivery.markDirty();
 			// Every user-facing text on a tool-carrying message is its own bubble
 			// (owner direction 2026-09-17 — terminal parity), not just the first.
 			const speechSplit = shouldSplitSpeech(turn.tracker, { text, hasToolCalls });

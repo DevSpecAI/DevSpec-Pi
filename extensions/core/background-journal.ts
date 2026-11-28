@@ -2,10 +2,15 @@ import { projectBackgroundTask, type ObservedBackgroundTask } from "./background
 
 /** Non-context session entries: observation only, never executable authority. */
 export const BACKGROUND_WORK_ENTRY = "devspec-background-observation";
-export type BackgroundWorkScope = { nativeSessionId: string; connectionId: string } & (
-	| { sessionId: string; attachmentId: string }
-	| { sessionId: null; attachmentId: string | null }
-);
+export interface BackgroundWorkScope {
+	nativeSessionId: string;
+	connectionId: string;
+	sessionId: string | null;
+	attachmentId: string | null;
+}
+export function hasRoomAttachment(scope: BackgroundWorkScope | null): scope is BackgroundWorkScope & { sessionId: string; attachmentId: string } {
+	return Boolean(scope?.sessionId && scope.attachmentId);
+}
 export interface BackgroundWorkEntry {
 	version: 1;
 	scope: BackgroundWorkScope;

@@ -107,7 +107,7 @@ import { extractPostSessionRefusal, parsePostSessionReceipt, TrailDeliveryState,
 import { extractAssistantParts, extractText, FINAL_TRAIL_CHARS, TrailBuilder } from "./core/trail.ts";
 import { SubagentFleetClient, type SubagentFleetSnapshot } from "./core/subagent-fleet.ts";
 import { BackgroundWorkObserver, backgroundTaskFromLaunch, backgroundTasksFromManagement, type BackgroundObservation } from "./core/background-observer.ts";
-import { BACKGROUND_WORK_ENTRY, backgroundScopeKey, backgroundWorkEntry, journaledFinishedTasks, restoreBackgroundWork, type BackgroundWorkScope } from "./core/background-journal.ts";
+import { BACKGROUND_WORK_ENTRY, backgroundScopeKey, backgroundWorkEntry, hasRoomAttachment, journaledFinishedTasks, restoreBackgroundWork, type BackgroundWorkScope } from "./core/background-journal.ts";
 import { buildAgentStatsReport, refreshAgentStatsReport, TelemetryCollector, type AgentStatsReport, type MessageUsage } from "./core/telemetry.ts";
 import { takeContextBudgetReport, noteInjectedContext } from "./core/context-budget.ts";
 import { backgroundTaskNotificationId, classifyUserKind, isBackgroundCompletionOrigin, isBetweenStepDelivery, terminalBackgroundTaskIds, planSettle, isDeliveryBoundary, isClosedAnswer, isClosedAnswerBoundary, shouldSplitSpeech, isHarnessOrigin, isSubagentAsyncNotification, TurnTracker, noteProgressEvent, currentProgressMarker } from "./core/turn-lifecycle.ts";
@@ -4980,7 +4980,7 @@ export default function (pi: ExtensionAPI) {
 	pi_offerAlreadyAborted = source => offerBudget.has(source);
 	pi_offerCanonicalReceived = commands => {
 		const scope = currentBackgroundScope();
-		if (!scope?.sessionId) return;
+		if (!hasRoomAttachment(scope)) return;
 		try { for (const command of commands) offerBudget.received(command.id, scope, (type, data) => pi.appendEntry(type, data)); }
 		catch { debug("command offer preparation failed", { errorPresent: true }); } // never replay an accepted send for a journal failure
 	};
@@ -5005,7 +5005,7 @@ export default function (pi: ExtensionAPI) {
 		let ownedState: PendingOffer | null = null;
 		try {
 			const scope = currentBackgroundScope();
-			if (!scope?.sessionId || pump !== active || active.stop) return;
+			if (!hasRoomAttachment(scope) || pump !== active || active.stop) return;
 			const parsed = parseCommandOfferPoll(payload, scope);
 			if (!parsed.supported) return;
 			if (parsed.stale) { void clearOffer(); signalWake(active); }
@@ -5181,7 +5181,7 @@ export default function (pi: ExtensionAPI) {
 		lastSubagentFleetSignature = null;
 		observationScope = scope;
 		void clearOffer();
-		offerBudget.bind(scope?.sessionId ? scope : null, lastCtx?.sessionManager.getBranch() ?? []);
+		offerBudget.bind(hasRoomAttachment(scope) ? scope : null, lastCtx?.sessionManager.getBranch() ?? []);
 		restoringBackground = true;
 		try {
 			backgroundObserver.bind(key);

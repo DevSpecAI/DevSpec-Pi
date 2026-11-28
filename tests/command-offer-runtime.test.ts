@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { CommandPreemptionBudget, commandOfferAction, parseCommandOfferPoll } from '../extensions/core/command-offer.ts';
 import { exactInteractionContinuationArgs } from '../extensions/core/interaction-events.ts';
-import { backgroundScopeKey } from '../extensions/core/background-journal.ts';
+import { backgroundScopeKey, hasRoomAttachment } from '../extensions/core/background-journal.ts';
 import { createAttachmentHydrationBudget, requireMaterialisedAttachments, formatAttachmentNotes } from '../extensions/core/attachments.ts';
 
 const source = readFileSync(new URL('../extensions/devspec-remote.ts', import.meta.url), 'utf8');
@@ -29,7 +29,7 @@ function harness() {
  const sandbox: any = { CommandPreemptionBudget, commandOfferAction, parseCommandOfferPoll, exactInteractionContinuationArgs,
    createAttachmentHydrationBudget, requireMaterialisedAttachments, formatAttachmentNotes, join,
    currentBackgroundScope: () => sandbox.scope, scope: { ...scope }, pump: active, foregroundEpoch: 1, preemptOwnerCached: true, pendingBackgroundTaskIds: new Set(),
-   activeInteractionRun: () => sandbox.currentRun, currentRun: run, parkedBackground: null, settledInteractionForOffer: null, backgroundScopeKey,
+   activeInteractionRun: () => sandbox.currentRun, currentRun: run, parkedBackground: null, settledInteractionForOffer: null, backgroundScopeKey, hasRoomAttachment,
    interactionAuthorityCurrent: () => true, resolveToken: async () => ({ token: 'test-only' }),
    materialiseAttachments: async () => { state.downloads++; return sandbox.materialised; }, materialised: [],
    cleanupMaterialisedAttachments: async (files: unknown) => { state.cleanup.push(files); },
@@ -45,6 +45,12 @@ function harness() {
  const api = vm.runInNewContext(code, sandbox); api.bind(sandbox.scope, []);
  return { api, sandbox, active, run, state, ctx };
 }
+test('a sessionless observer cannot acknowledge or preempt for a room command offer', async () => {
+ const h = harness(); h.sandbox.scope = { ...scope, sessionId: null };
+ await h.api.receive(wire(), h.active, h.ctx, []);
+ assert.equal(h.state.aborts, 0); assert.equal(h.state.acks, 0); assert.equal(h.api.ready(h.active, h.ctx), null);
+ assert.deepEqual(h.state.warnings, []);
+});
 test('production controller validates then aborts once, ACKs and prepares exact readiness without model input', async () => {
  const h = harness(); await h.api.receive(wire(), h.active, h.ctx, []);
  assert.equal(h.state.aborts, 1); assert.equal(h.state.acks, 1); assert.equal(h.state.wakes, 1);

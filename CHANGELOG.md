@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.10 - 2026-11-28
+
+- When you start background jobs from a terminal that isn’t attached to a room, Pi reports the prompt once and stays Working until the last job finishes, even if the jobs don’t send completion notifications.
+
 ## 0.15.9 - 2026-11-28
 
 - **Pi now shows live Working state and what it is working on during DevSpec notices, check jobs, automation runs, and terminal prompts — not only room messages.** Before, a Pi woken by a PR follow-up notice, a check job, or a background automation run stayed marked Idle on the Agents page while it worked. Now Pi tells DevSpec mechanically which wake it started on (`server_notice`, `system_notice`, `check_job`, `automation_run`, `command`, or `terminal`), opens a dedicated work attempt without touching any waiting room message, keeps check jobs, automations, and for-the-record notices quiet with no raw Technical details posts, and clears Working cleanly when the work settles.

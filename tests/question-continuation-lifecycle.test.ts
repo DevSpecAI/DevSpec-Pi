@@ -128,8 +128,8 @@ test("ambiguous start and release calls retain exact pump retries", () => {
 
 test("owner polling is deferred by server activity while Pi suppresses generic busy mutation", () => {
 	const pump = between("async function pumpLoop", "interface BondOutcome");
-	// Generic presence fields stay absent during an exact interaction run.
-	assert.match(pump, /!activeInteractionRun\(active\) \? \{ busy: active\.busy, progress_marker: currentProgressMarker\(\), \.\.\.pollWorkSubject \} : \{\}/);
+	// Both exact interactions and an in-flight terminal admission suppress generic busy mutation.
+	assert.match(pump, /!activeInteractionRun\(active\) && !terminalAdmissionPending\(active\) \? \{ busy: active\.busy, progress_marker: currentProgressMarker\(\), \.\.\.pollWorkSubject \} : \{\}/);
 	assert.match(pump, /interactionEventAck[^]*catch_up: true/);
 	assert.match(pump, /await applyInteractionEvent\(active, ctx, interactionEvent\)/);
 });

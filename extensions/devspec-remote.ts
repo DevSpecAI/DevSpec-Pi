@@ -1009,13 +1009,20 @@ function prepareLocalActivity(t: TurnState): Promise<string | null> {
 		if (!resolved || !current()) return null;
 		const admitted = await startLocalActivity({ scope, attemptId,
 			previousAttemptId: localActivityPredecessor?.scope === key ? localActivityPredecessor.attemptId : null,
-			current, request: async args => {
+			current,
+			onRefusal: refusal => {
+				const notice = TrailDeliveryState.formatRefusal(refusal, "local pickup", "refused");
+				if (lastCtx && safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+				else console.error(notice);
+			},
+			request: async args => {
 				const raw = await callDevspec(resolved.token, "report_pickup", args, {
 					lane: "pump", retry: "never", timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, connectionCapability,
 					beforeSend: () => { if (!current()) throw new DevspecToolError("Local activity changed before admission."); },
 				});
 				const result = unwrapMcpResult(raw);
-				return result.isError ? null : result.details;
+				if (result.isError) return extractPostSessionRefusal(result.details, result.text) ?? null;
+				return result.details;
 			} });
 		if (admitted && current()) localActivityPredecessor = { scope: key, attemptId: admitted };
 		return admitted;

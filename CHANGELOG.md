@@ -9,6 +9,7 @@
 
 - **Pi stops showing Working for five minutes after a notice, a check or an automation.** When Pi woke for one of these, it could open two records of the same piece of work in DevSpec and close only one, so the room kept showing Working until the other ran out. Each wake now opens exactly one, in a room or not, and the room shows Pi Idle as soon as it finishes.
 - **Background Activity always lands on the right work.** Pi's live Activity updates for a notice, check or automation now name the piece of work DevSpec opened for it, as its completion already did, so an update that arrives late can never be filed under newer work.
+- **When DevSpec turns down one of those updates, Pi says why.** If the work had already finished, or DevSpec has no record of it, the terminal says so in those words instead of a general "did not accept".
 - Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
 
 ## 0.15.15 - 2026-11-29

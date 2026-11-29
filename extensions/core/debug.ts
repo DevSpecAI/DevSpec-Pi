@@ -115,7 +115,7 @@ const DEBUG_FIELDS = {
 	"trail abandoned": ["owedSteps"],
 	"trail failed in transit": ["failures", "retryInMs", "owedSteps"],
 	"trail not sent": ["owedSteps", "attached"],
-	"trail refused": ["skipped", "rejected", "malformed", "attemptMismatch", "workClosed", "noOpenWork", "notConnected", "roomMovedOn", "notSaved", "owedSteps"],
+	"trail refused": ["skipped", "rejected", "malformed", "attemptMismatch", "workClosed", "noOpenWork", "notConnected", "roomMovedOn", "notSaved", "needsContinuation", "owedSteps"],
 	"trail step conflicts": ["conflicts", "renumbered", "firstConflict"],
 	"trail superseded": ["owedSteps"],
 	"synced with room digest": ["digestChars", "historical", "live"],

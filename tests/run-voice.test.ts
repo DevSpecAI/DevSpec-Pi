@@ -13,7 +13,10 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
+import { TrailPostFence } from "../extensions/core/question-receipt-lifecycle.ts";
+import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
+import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
 import { noticeReplyFinalText, noticeReplyTerminalMessage, postNoticeReply } from "../extensions/core/notice-reply.ts";
 import { remoteRunActivityPolicy } from "../extensions/core/system-notice.ts";
 import { formatCheckJobMessage } from "../extensions/core/dispatch.ts";
@@ -109,7 +112,7 @@ test("the wiring: tools note the mark by tool call id, and a finished tool call 
 	const end = source.slice(source.indexOf('\tpi.on("tool_execution_end"'), source.indexOf('\tpi.on("session_shutdown"'));
 	assert.match(end, /const tellPerson = takeTellPerson\(event\.toolCallId\);\n\t+if \(tellPerson && turn\) turn\.tellPerson = true;/);
 	// A new request in the same run starts without the previous one's mark.
-	assert.match(source, /turn\.localActivityReady = undefined;[\s\S]{0,200}turn\.tellPerson = undefined;/);
+	assert.match(source, /turn\.localActivityReady = undefined;[\s\S]{0,300}turn\.tellPerson = undefined;/);
 	// A notice batch is captured split by DevSpec's label.
 	assert.match(source, /const \{ needsPerson, forTheRecord \} = noticeIdsFromDelivery\(details\);/);
 });
@@ -133,9 +136,11 @@ function harness(turn: Record<string, unknown>, options: { notice?: "stored" | "
 		noteProgressEvent() {}, debug() {}, telemetry: { addMessageUsage() {} }, usageRefusal: new UsageRefusalReport(), safeHasUI: () => true,
 		notify: (_ctx: unknown, warning: string) => warnings.push(warning), noteOwnRoomMessage: () => {},
 		trackTerminalPost: (post: Promise<void>) => posts.push(post), splitTurnAtBoundary() { journal.push("split"); },
-		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal", FINAL_TRAIL_CHARS: 100000,
+		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal",
 		planSettle() { return { kind: "none" }; }, isCommandTurnUnbound: () => true, interactionIdentity: () => undefined,
 		nextTrailDelayMs: () => 0, commandTurnBindings: { forgetByCommand() {} }, activeCommandStyles: new Map(), noteCommandTurnClosed() {},
+		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, keepInteractionContinuationAlive: async () => true, setTimeout,
+		sourceLessAttempts: gate, trailRefusalCause, trailStepConflictNotice,
 		postToSession: async (message: string, opts: Record<string, unknown>) => { room.push({ message, opts }); return true; },
 		callDevspec: async (_token: string, name: string, args: Record<string, unknown>, opts: { beforeSend?: () => void }) => {
 			opts.beforeSend?.();
@@ -163,7 +168,16 @@ function harness(turn: Record<string, unknown>, options: { notice?: "stored" | "
 	return { hooks, api, requests, room, warnings, journal, drain: () => Promise.all(posts) };
 }
 
-/** A segment with a v2 speech binding ready, as prepareAssistantSpeech leaves an attached run. */
+/** The connection's source-less work, as the extension orders it (SourceLessAttemptGate). */
+const gate = new SourceLessAttemptGate();
+
+/** A room post that is not an Activity update: speech, an answer or an error. */
+const nonActivity = (h: ReturnType<typeof harness>) => h.room.filter(({ opts }) => opts.phase !== "trail");
+
+/**
+ * A segment with a v2 speech binding ready, as prepareAssistantSpeech leaves an attached run.
+ * A check job in a room has its own attempt, opened by its pickup, as the newest source-less work.
+ */
 function liveSegment(wake: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
 	const tracker = new TurnTracker();
 	tracker.userMessage(wake);
@@ -172,14 +186,14 @@ function liveSegment(wake: string, extra: Record<string, unknown> = {}): Record<
 	trail.toolStart("call-1", "get_task", { item_id: JOB });
 	trail.toolEnd("call-1", "get_task", true, envelope({ ok: true }));
 	const trailDelivery = new TrailDeliveryState();
-	trailDelivery.markDirty();
 	const args = Object.freeze({ connection_id: CONNECTION, ingest_version: 2 });
 	const binding = { args, current: () => true, capability: "cap", sessionId: "room", ready: Promise.resolve({ args, token: "private-bearer" }) };
 	return {
 		revision: 1, tracker, trail, trailDelivery, completionNeutral: false, canPost: () => true, speechManaged: true,
 		receiptBatch: { noteAssistantText() {}, suppressEmptyFallback() { return false; }, deferTrail() { return false; } },
-		trailPostFence: { track() {} }, posts: 0, lastPostAt: 0,
+		trailPostFence: new TrailPostFence(), posts: 0, lastPostAt: 0,
 		assistantSpeech: { source: new AssistantSpeechSource(), binding, model: {} },
+		...(wake === checkJobWake ? { workSubject: { kind: "check_job", id: JOB }, workSubjectAttemptId: "check-attempt", workGeneration: gate.open().generation } : {}),
 		...extra,
 	};
 }
@@ -190,7 +204,7 @@ async function say(h: ReturnType<typeof harness>, t: Record<string, unknown>, te
 	await h.hooks.message_end({ message: assistant(text, stopReason, tools) }, {});
 }
 
-test("a check-job run posts nothing to the room: no speech, no trail, no answer, no error notice", async () => {
+test("a check-job run posts no speech, answer or error notice; its steps go only to its own attempt's Activity (249a7090)", async () => {
 	const t = liveSegment(checkJobWake, { terminalError: "402 Insufficient balance" });
 	const h = harness(t);
 	assert.equal(h.api.segmentWake(t), "check_job");
@@ -201,7 +215,13 @@ test("a check-job run posts nothing to the room: no speech, no trail, no answer,
 	assert.equal(await h.api.postSegmentAnswer(t, null, "run_end", true), false, "it completes no turn by an answer");
 	await h.api.reportTerminalError(t, null);
 	assert.deepEqual(h.requests, [], "no speech post");
-	assert.deepEqual(h.room, [], "no trail, answer or error post");
+	assert.ok(h.room.length >= 1, "its steps reached Activity");
+	for (const { message, opts } of h.room) {
+		assert.equal(message, undefined);
+		assert.equal(opts.phase, "trail", "no answer or error post");
+		assert.equal(opts.expectedAttemptId, "check-attempt", "the check job's own attempt");
+		for (const key of ["commandTurnId", "commandMessageId", "commandTurnUnbound", "localTurn"]) assert.equal(opts[key], undefined, key);
+	}
 	assert.deepEqual(h.warnings, []);
 	assert.ok(!h.journal.includes("devspec-assistant-speech"), "nothing journalled as posted speech");
 });
@@ -217,10 +237,10 @@ test("a check-job run whose write changed someone else's record speaks from the 
 		["post_session_message", "I closed Sam's task as a duplicate of yours.", 2],
 	]);
 	assert.equal(h.requests[0]!.args.system_notice_ids, undefined);
-	// Still no trail: a finished trail-only row would be drawn in the conversation.
+	// Still no answer post: its steps go only to its own Activity.
 	h.api.trailTick();
 	assert.equal(await h.api.postSegmentAnswer(t, null, "run_end", true), false);
-	assert.deepEqual(h.room, []);
+	assert.deepEqual(nonActivity(h), []);
 });
 
 test("a person's command speaks exactly as before: speech, trail and answer writers all run", async () => {
@@ -297,7 +317,7 @@ test("a notice steered into a check-job run is answered by the run's final messa
 	assert.deepEqual(h.requests.map((request) => [request.name, request.args.message, request.args.system_notice_ids]), [
 		["post_session_message", "Your task clashes with Sam's decision; want me to revise it?", [NEEDS]],
 	]);
-	assert.deepEqual(h.room, [], "no trail and no answer post");
+	assert.deepEqual(nonActivity(h), [], "no answer post: its steps go only to its own Activity");
 	assert.deepEqual(h.warnings, []);
 });
 
@@ -308,7 +328,8 @@ test("a check-job run steered only for-the-record notices, or ending on a tool c
 	await quiet.drain();
 	assert.equal(await quiet.api.postSegmentAnswer(record, null, "run_end", true), false);
 	assert.deepEqual(quiet.requests, []);
-	assert.deepEqual(quiet.room, []);
+	assert.deepEqual(nonActivity(quiet), []);
+	assert.deepEqual(quiet.warnings, []);
 	const open = liveSegment(checkJobWake, { noticeReply: { connectionId: CONNECTION, noticeIds: [NEEDS], forTheRecordIds: [], roomPromised: true, finalText: null } });
 	const unfinished = harness(open);
 	await say(unfinished, open, "Still ruling.", "toolUse", true);
@@ -346,10 +367,9 @@ test("taking and ruling a check never enters a work trail, so a check steered in
 	assert.equal(trail.toolStart("call-4", "update_task", { item_id: JOB }), true);
 	trail.toolEnd("call-4", "update_task", true, envelope({ ok: true }));
 	const events = trail.events() as Array<{ name?: string; tool?: string }>;
-	const rendered = trail.render(100_000, false);
-	assert.doesNotMatch(JSON.stringify(events) + rendered, /claim_check_job|record_check_rulings|Someone else's decision/);
-	assert.match(rendered, /get_task/);
-	assert.match(rendered, /update_task/);
+	const update = JSON.stringify(trail.unacknowledged());
+	assert.doesNotMatch(JSON.stringify(events) + update, /claim_check_job|record_check_rulings|Someone else's decision/);
+	assert.deepEqual(events.map((event) => event.name), ["get_task", "update_task"]);
 });
 
 // ---- A notice steered into a person's running turn (da5cfae5) -----------------

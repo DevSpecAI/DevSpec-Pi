@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import { startLocalActivity } from "../extensions/core/local-activity.ts";
 import { extractPostSessionRefusal, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
 
 const attemptId = "10000000-0000-4000-8000-000000000001";
@@ -125,6 +126,7 @@ test("prepareLocalActivity surfaces exhausted predecessor_changed refusal with f
 		lastCtx: { hasUI: true },
 		localActivityPredecessor: null,
 		TURN_LIFECYCLE_REQUEST_TIMEOUT_MS: 10_000,
+		sourceLessAttempts: new SourceLessAttemptGate(),
 		randomUUID: () => attemptId,
 		resolveToken: async () => ({ token: "dvs_secret_token" }),
 		startLocalActivity,

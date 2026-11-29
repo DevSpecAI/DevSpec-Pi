@@ -101,7 +101,7 @@ const DEBUG_FIELDS = {
 	"session enriched": ["titlePresent", "ownerPresent", "tail", "agenda", "attachContext"],
 	"session enrich error": ["errorPresent"],
 	"session enrich fetch failed": ["resultChars"],
-	"settle segment": ["completeTurn", "trailEventCount", "planFinal", "planMirror", "answerChars", "pendingBg", "harness", "bound"],
+	"settle segment": ["completeTurn", "owedSteps", "planFinal", "planMirror", "answerChars", "pendingBg", "harness", "bound"],
 	"settle segment not attached": [],
 	"wake adopted command turn": [],
 	"settleTurn: no turn state": [],
@@ -112,6 +112,12 @@ const DEBUG_FIELDS = {
 	"system notice settle drain failed": ["errorPresent"],
 	"sync deferred: empty wake, still cursor-less": [],
 	synced: ["cursorPresent", "historical", "live"],
+	"trail abandoned": ["owedSteps"],
+	"trail failed in transit": ["failures", "retryInMs", "owedSteps"],
+	"trail not sent": ["owedSteps", "attached"],
+	"trail refused": ["skipped", "rejected", "malformed", "attemptMismatch", "workClosed", "noOpenWork", "notConnected", "roomMovedOn", "notSaved", "owedSteps"],
+	"trail step conflicts": ["conflicts", "renumbered", "firstConflict"],
+	"trail superseded": ["owedSteps"],
 	"synced with room digest": ["digestChars", "historical", "live"],
 } as const;
 

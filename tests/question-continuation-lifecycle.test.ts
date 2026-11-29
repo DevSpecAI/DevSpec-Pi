@@ -72,7 +72,9 @@ test("persisted custom application ACKs mechanically while busy before model set
 });
 
 test("trail, final, keepalive, fallback, and process exit carry the exact interaction tuple", () => {
-	assert.match(remote, /phase: "trail",[\s\S]*interaction: interactionIdentity\(postingTurn\.interaction\)/);
+	const route = between("function trailRoute(", "type TrailSendOutcome");
+	assert.match(route, /interaction: interactionIdentity\(t\.interaction\)/);
+	assert.match(between("async function sendTrailUpdate(", "async function flushTrailBeforeClose("), /phase: "trail",[\s\S]*\.\.\.route\.identity/);
 	assert.match(remote, /phase: "answer"[^]*interaction: interactionIdentity\(t\.interaction\)/);
 	const keepalive = between("async function keepInteractionContinuationAlive", "async function releaseInteractionBeforePersistence");
 	assert.match(keepalive, /interactionAuthorityCurrent\(run\.authority\)[^]*await resolveToken\(\)[^]*interactionAuthorityCurrent\(run\.authority\)/);

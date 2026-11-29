@@ -72,8 +72,10 @@ test("system notices use a fresh harness custom turn and never user/followUp/ste
 	assert.match(split, /completionNeutral: t\.completionNeutral/);
 	const answer = bodyBetween("async function postSegmentAnswer", "async function settleTurn");
 	assert.match(answer, /if \(!remoteRunActivityPolicy\(t\.completionNeutral\)\.reportTranscript\) return false/);
-	const trail = bodyBetween("function trailTick", "/**\n * Explicitly close");
-	assert.match(trail, /if \(!turn \|\| !remoteRunActivityPolicy\(turn\.completionNeutral\)\.reportTranscript\) return/);
+	// A notice run's steps go only to the attempt its own pickup opened, never to a command's (item 249a7090).
+	const route = bodyBetween("function trailRoute", "type TrailSendOutcome");
+	assert.match(route, /if \(isBackgroundSegment\(t\)\) \{[^]*if \(t\.commandTurnId \|\| t\.commandMessageId \|\| t\.interaction\) return \{ unrouted: "no_attempt" \};[^]*sourceLessAttempts\.isCurrent\(t\.workGeneration\)[^]*expectedAttemptId: attemptId/);
+	assert.match(bodyBetween("function isBackgroundSegment", "/**"), /t\.completionNeutral \|\|/);
 	const shutdown = bodyBetween('pi.on("session_shutdown"', 'pi.on("session_start"');
 	assert.match(shutdown, /revokeSystemNoticeState\(active\.systemNoticeKey\)/);
 	assert.match(shutdown, /if \(openTurn && remoteRunActivityPolicy\(openTurn\.completionNeutral\)\.reportCompletion\)[^]*completeTurnActivity\(openTurn, "process_exit"/);

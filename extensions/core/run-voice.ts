@@ -13,10 +13,10 @@
  * - a notice batch with at least one notice that needs a person speaks: its final
  *   message is the room reply to those notices;
  * - a batch whose every notice is for the record, and a check job, are quiet:
- *   no speech, no answer, no work trail and no error notice is posted, and the
- *   text stays in Pi's own session. A work trail is no hiding place: the room
- *   draws every finished trail-only row in the conversation ("No response", or
- *   "stopped before finishing" when nothing closes it);
+ *   no speech, no answer and no error notice is posted, and the text stays in
+ *   Pi's own session. Their steps still go to Activity while Pi is in a room
+ *   (item 249a7090): Activity is the agent's work record, not the conversation,
+ *   and the steps land on the work's own attempt, never in a chat row;
  * - a quiet run speaks after all once one of its writes comes back carrying
  *   DevSpec's tell_person mark (it changed someone else's record): from then on
  *   its messages are delivered like any other run's.

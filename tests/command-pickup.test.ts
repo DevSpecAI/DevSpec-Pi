@@ -15,7 +15,8 @@ import { test } from "node:test";
 import { capturePumpAuthority, isPumpAuthorityCurrent } from "../extensions/core/bond-recovery.ts";
 import { remoteRunActivityPolicy, transitionToRealUserActivity } from "../extensions/core/system-notice.ts";
 import { isDeliveryBoundary, isBetweenStepDelivery, TurnTracker } from "../extensions/core/turn-lifecycle.ts";
-import { extractText } from "../extensions/core/trail.ts";
+import { extractText, TrailBuilder } from "../extensions/core/trail.ts";
+import { TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
 import { PendingWorkSubjects, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, isNonCommandWorkSubject, terminalWorkSubject, workSubjectEquals, workSubjectForCommand, workSubjectForNotices, workSubjectFromWakeText } from "../extensions/core/work-subject.ts";
 
 const source = readFileSync(new URL("../extensions/devspec-remote.ts", import.meta.url), "utf8");
@@ -69,6 +70,8 @@ function rig(options: { binding?: typeof COMMAND | null; completionNeutral?: boo
 		splitTurnAtBoundary() {},
 		isCommandTurnUnbound: () => false,
 		trackTerminalPost() {},
+		TrailBuilder, TrailDeliveryState,
+		flushTrailBeforeClose: async () => {},
 		completeTurnActivity: async () => true,
 		reportTerminalError: async () => true,
 		pi_backgroundInputPending() {},

@@ -11,7 +11,8 @@ test("Pi carries immutable turn + command identity through every activity output
 	assert.match(source, /command_turn_id: opts\.commandTurnId/);
 	assert.match(source, /command_message_id: opts\.commandMessageId/);
 	assert.match(source, /command_turn_unbound: true/);
-	assert.match(source, /commandTurnId: postingTurn\.commandTurnId,[\s\S]*commandMessageId: postingTurn\.commandMessageId/);
+	const route = source.slice(source.indexOf("function trailRoute("), source.indexOf("type TrailSendOutcome"));
+	assert.match(route, /commandTurnId: t\.commandTurnId,[\s\S]*commandMessageId: t\.commandMessageId/);
 	assert.match(source, /completeTurnActivity\(settlingTurn, "turn_end"\)/);
 	assert.match(source, /completeTurnActivity\(openTurn, "process_exit"\)/);
 	assert.match(source, /reportComplete\(reason, commandTurnId, commandMessageId, false, interaction, false, current\)/);
@@ -45,11 +46,12 @@ test("delivery boundaries post the old exact command before rebinding the new se
 	const split = source.slice(source.indexOf("function splitTurnAtBoundary"), source.indexOf("async function beatBusy"));
 	assert.match(split, /commandTurnId: t\.commandTurnId/);
 	assert.match(split, /commandMessageId: t\.commandMessageId/);
-	assert.match(source, /splitTurnAtBoundary\(\);[\s\S]{0,2400}turn\.commandTurnId = incomingCommand\?\.turnId;[\s\S]{0,200}turn\.commandMessageId = incomingCommand\?\.commandMessageId/);
+	assert.match(source, /splitTurnAtBoundary\(\);[\s\S]{0,3600}turn\.commandTurnId = incomingCommand\?\.turnId;[\s\S]{0,200}turn\.commandMessageId = incomingCommand\?\.commandMessageId/);
 	assert.doesNotMatch(source, /commandTurnBindings\.has\(/, "client queue guesses must not own server completion");
 	// The close still happens — provider-killed segments route to the error post
-	// (e99d158b), everything else through captured exact activity completion.
-	assert.match(source, /pure tool-call\/no-text segment[\s\S]{0,800}trackTerminalPost\(\(previousTurn\.terminalError[\s\S]{0,200}reportTerminalError\(previousTurn, null\)[\s\S]{0,400}completeTurnActivity\(previousTurn, "turn_end"\)/);
+	// (e99d158b), everything else through captured exact activity completion,
+	// each on a copy of the closing segment taken before the object is reused.
+	assert.match(source, /pure tool-call\/no-text segment[\s\S]{0,1200}const closing: TurnState = \{ \.\.\.previousTurn \};[\s\S]{0,600}closing\.terminalError[\s\S]{0,200}reportTerminalError\(closing, null\)[\s\S]{0,400}completeTurnActivity\(closing, "turn_end"\)/);
 	assert.match(source, /await Promise\.allSettled\(\[\.\.\.pendingTerminalPosts\]\)/);
 	const shutdown = source.slice(source.indexOf('pi.on("session_shutdown"'));
 	assert.ok(shutdown.indexOf("active.stop = true") < shutdown.indexOf("await Promise.allSettled"));
@@ -61,7 +63,6 @@ test("delivery boundaries post the old exact command before rebinding the new se
 test("local turns are marked local_turn and bindings die with their command (6f4136d8)", () => {
 	assert.match(source, /\.\.\.\(opts\.localTurn \? \{ local_turn: true \} : \{\}\)/);
 	assert.match(source, /localTurn: isCommandTurnUnbound\(t\) && !t\.interaction/);
-	assert.match(source, /localTurn: isCommandTurnUnbound\(postingTurn\) && !postingTurn\.interaction/);
 	assert.match(source, /postToSession\(plan\.prompt, \{\s*turnKind: "local_prompt", localTurn: true, isCurrent: t\.canPost\b/);
 	assert.match(source, /commandTurnBindings\.forgetByCommand\(commandTurnId, commandMessageId\)/);
 });

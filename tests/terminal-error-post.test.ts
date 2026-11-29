@@ -44,7 +44,7 @@ function captureHarness() {
 		trackTerminalPost: () => {}, debug() {}, telemetry: { addMessageUsage() {} }, usageRefusal: new UsageRefusalReport(),
 		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal", splitTurnAtBoundary() {},
 		activeCommandStyles: new Map(), senderStyleRepairNeeded, formatSenderStyleRepair, REMOTE_INGRESS_CONTEXT_CUSTOM_TYPE,
-		remoteRunActivityPolicy: () => ({ reportTranscript: true }), FINAL_TRAIL_CHARS: 100000,
+		remoteRunActivityPolicy: () => ({ reportTranscript: true }),
 		planSettle() { throw new Error("legacy speech planner called"); }, isCommandTurnUnbound: () => false,
 		postToSession: async () => true,
 		callDevspec: async (_token: string, _name: string, args: Record<string, unknown>) =>
@@ -57,6 +57,7 @@ function captureHarness() {
 
 function reportHarness(postResults: Array<{ receipt?: "stored" | "skipped" | "rejected"; stored: boolean }>) {
 	const posts: Array<{ message: string; opts: Record<string, unknown> }> = [];
+	const order: string[] = [];
 	const forgotten: Array<unknown> = [];
 	const closed: Array<unknown> = [];
 	const styles = new Map([["command", [{ id: "x", responseStyleNotes: [] }]]]);
@@ -68,16 +69,16 @@ function reportHarness(postResults: Array<{ receipt?: "stored" | "skipped" | "re
 		commandTurnId: "command", commandMessageId: "input",
 		interaction: undefined, canPost: () => true,
 	};
-	t.trail.setText("work before the failure");
-	// A tool event makes events() non-empty so the final trail render rides the
-	// error post (same rule as postSegmentAnswer: no events → no work_trail).
+	// Work before the failure: its step goes to Activity before the error closes the work.
 	t.trail.toolStart("call-1", "bash", { command: "npm test" });
 	t.trail.toolEnd("call-1", "bash", true, { content: [] });
 	const sandbox = {
-		FINAL_TRAIL_CHARS: 100000, runSpeaks, wakeIsQuiet,
+		runSpeaks, wakeIsQuiet,
 		isCommandTurnUnbound: () => false,
 		interactionIdentity: () => undefined,
+		flushTrailBeforeClose: async (segment: { trail: TrailBuilder }) => { order.push(`flush:${segment.trail.unacknowledgedCount}`); },
 		postToSession: async (message: string, opts: Record<string, unknown>) => {
+			order.push(`post:${String(opts.phase)}`);
 			posts.push({ message, opts });
 			const next = postResults[posts.length - 1] ?? { stored: false };
 			if (next.receipt) (opts.onReceipt as (s: string) => void)?.(next.receipt);
@@ -91,7 +92,7 @@ function reportHarness(postResults: Array<{ receipt?: "stored" | "skipped" | "re
 		stripTypeScriptTypes(`${voice}\n${terminalError}\n({ reportTerminalError, renderTerminalErrorPost })`),
 		sandbox,
 	) as { reportTerminalError: (t: unknown, stats: null) => Promise<void>; renderTerminalErrorPost: (m: string) => string };
-	return { api, posts, forgotten, closed, styles, t };
+	return { api, posts, order, forgotten, closed, styles, t };
 }
 
 test("message_end captures a terminal provider error, exactly once, never for stop", async () => {
@@ -119,7 +120,8 @@ test("reportTerminalError posts phase error with complete_turn and identity, no 
 	assert.equal(post.opts.commandTurnId, "command");
 	assert.equal(post.opts.commandMessageId, "input");
 	assert.equal(post.opts.workTrail, undefined, "retired Technical details work_trail is never sent");
-	assert.ok(Array.isArray(post.opts.trailEvents) && (post.opts.trailEvents as unknown[]).length > 0);
+	assert.equal(post.opts.trailEvents, undefined, "the error post carries no step list (249a7090)");
+	assert.deepEqual(h.order, ["flush:1", "post:error"], "the steps go first, then the error closes the work");
 	assert.ok(post.message.includes("Insufficient balance"));
 	assert.deepEqual(h.forgotten, [["command", "input"]]);
 	assert.deepEqual(h.closed, ["command"]);
@@ -144,6 +146,13 @@ test("reportTerminalError never falls back without a server receipt (pre-send sk
 	assert.equal(h.posts.length, 1);
 	assert.deepEqual(h.forgotten, []);
 	assert.deepEqual(h.closed, []);
+});
+
+test("a notice run's provider error stays in Pi, but its steps still go to Activity first (249a7090)", async () => {
+	const h = reportHarness([{ receipt: "stored", stored: true }]);
+	await h.api.reportTerminalError({ ...h.t, completionNeutral: true }, null);
+	assert.deepEqual(h.order, ["flush:1"]);
+	assert.equal(h.posts.length, 0);
 });
 
 test("reportTerminalError is a no-op without a terminal error", async () => {

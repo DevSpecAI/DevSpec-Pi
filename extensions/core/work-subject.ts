@@ -22,10 +22,14 @@ export const ACTIVITY_PROGRESS_STALENESS_MS = ACTIVITY_PROGRESS_STALENESS_HOURS 
 
 /**
  * Shared pump-lane HTTP request timeout for mechanical working-state lifecycle
- * calls (`report_pickup`, `report_keepalive`, `report_complete`) (decision
- * 91d7b47c / requirement 3c5147a7, item 2145bd84).
+ * calls (`report_pickup`, `report_keepalive`, `report_complete`) and for each
+ * Activity update (`post_session_message` with `phase: "trail"`, item 249a7090)
+ * (decision 91d7b47c / requirement 3c5147a7, item 2145bd84).
  * Logical justification: 10 seconds tolerates brief network jitter on lifecycle
  * state updates while staying well inside the poll interval and hook timeout budgets.
+ * An Activity update is one small write of the steps that changed, so ten seconds is
+ * far past a healthy one; past it the update is resent rather than waited on, which
+ * is safe because DevSpec replaces a step that arrives again under the same number.
  */
 export const TURN_LIFECYCLE_REQUEST_TIMEOUT_MS = 10_000 as const;
 
@@ -74,8 +78,10 @@ export function isNonCommandWorkSubject(
 
 /**
  * Non-chat wake subjects (`server_notice`, `system_notice`, `check_job`,
- * `automation_run`) stream live `phase: "trail"` diagnostics onto their
- * source-less working attempt without naming a command turn or opening a chat bubble.
+ * `automation_run`): while Pi is in a room, their steps stream to Activity as
+ * live `phase: "trail"` updates on the source-less working attempt report_pickup
+ * opened for them, without naming a command turn or opening a chat bubble
+ * (item 249a7090). Outside a room nothing is sent: there is nowhere to show it.
  */
 export function isNonChatWorkSubject(subject: WorkSubject | null | undefined): boolean {
 	if (!subject) return false;

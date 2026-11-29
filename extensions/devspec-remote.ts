@@ -104,7 +104,7 @@ import { unwrapMcpResult } from "./core/result.ts";
 import { bondedRemoteAction, namedSessionFromRemoteArg } from "./core/remote-session-arg.ts";
 import { shapeTranscript } from "./core/attach-context.ts";
 import { extractPostSessionRefusal, parsePostSessionReceipt, TrailDeliveryState, type PostSessionRefusal } from "./core/post-session-receipt.ts";
-import { extractAssistantParts, extractText, FINAL_TRAIL_CHARS, TrailBuilder } from "./core/trail.ts";
+import { extractAssistantParts, extractText, TrailBuilder } from "./core/trail.ts";
 import { SubagentFleetClient, type SubagentFleetSnapshot } from "./core/subagent-fleet.ts";
 import { BackgroundWorkObserver, backgroundTaskFromLaunch, backgroundTasksFromManagement, type BackgroundObservation } from "./core/background-observer.ts";
 import { BACKGROUND_WORK_ENTRY, backgroundScopeKey, backgroundWorkEntry, hasRoomAttachment, journaledFinishedTasks, restoreBackgroundWork, type BackgroundWorkScope } from "./core/background-journal.ts";
@@ -1259,7 +1259,7 @@ function capturePostAuthority(): () => boolean {
 		(!active.stop || active.closing));
 }
 
-async function postToSession(message: string, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; workTrail?: string; trailEvents?: unknown; isCurrent?: () => boolean; agentStats?: AgentStatsReport; callerSurfacesRefusal?: boolean; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed", refusal?: PostSessionRefusal) => void } = {}): Promise<boolean> {
+async function postToSession(message: string | undefined, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; trailEvents?: unknown; isCurrent?: () => boolean; agentStats?: AgentStatsReport; callerSurfacesRefusal?: boolean; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed", refusal?: PostSessionRefusal) => void } = {}): Promise<boolean> {
 	const active = pump;
 	const bond = getBond();
 	const ctx = lastCtx;
@@ -1289,7 +1289,7 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 	if (!resolved || !isCurrent()) return failure("skipped");
 	const args = {
 		connection_id: authority.connectionId,
-		message,
+		...(opts.phase !== "trail" ? { message } : {}),
 		agent_name: AGENT_NAME,
 		...(opts.commandTurnId ? { command_turn_id: opts.commandTurnId } : {}),
 		...(opts.commandMessageId ? { command_message_id: opts.commandMessageId } : {}),
@@ -1299,7 +1299,6 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 		...(opts.phase ? { phase: opts.phase } : {}),
 		...(opts.completeTurn === true ? { complete_turn: true } : opts.completeTurn === false ? { complete_turn: false } : {}),
 		...(opts.turnKind ? { turn_kind: opts.turnKind } : {}),
-		...(opts.workTrail ? { work_trail: opts.workTrail } : {}),
 		...(opts.trailEvents && Array.isArray(opts.trailEvents) && opts.trailEvents.length > 0
 			? { trail_events: opts.trailEvents }
 			: {}),
@@ -1424,8 +1423,6 @@ function trailTick(): void {
 	// Assistant speech belongs to the transcript. A text-only progress/final
 	// message must not open an empty Activity record containing a duplicate.
 	if (activityEvents.length === 0) return;
-	const rendered = turn.trail.render(undefined, false);
-	if (!rendered) return;
 	turn.posts += 1;
 	turn.lastPostAt = now;
 	const postingTurn = turn;
@@ -1433,7 +1430,7 @@ function trailTick(): void {
 	if (snapshot === null) return;
 	let capturedRefusal: PostSessionRefusal | undefined;
 	let capturedStatus: "skipped" | "rejected" | "malformed" | undefined;
-	postingTurn.trailPostFence.track(postToSession(rendered, {
+	postingTurn.trailPostFence.track(postToSession(undefined, {
 		phase: "trail",
 		isCurrent: postingTurn.canPost,
 		commandTurnId: postingTurn.commandTurnId,
@@ -1668,9 +1665,7 @@ async function reportTerminalError(t: TurnState, agentStats: AgentStatsReport | 
 	// Nobody in the room asked for a quiet or notice run; the provider's error stays in Pi (a868f41f).
 	if (segmentIsQuiet(t) || t.completionNeutral) return;
 	if (typeof getBond === "function" && !getBond()?.sessionId) return;
-	const finalTrail = t.trail.render(FINAL_TRAIL_CHARS, false);
 	const finalEvents = t.trail.events();
-	const activityTrail = finalEvents.length > 0 ? finalTrail : undefined;
 	const identity = {
 		commandTurnId: t.commandTurnId,
 		commandMessageId: t.commandMessageId,
@@ -1852,18 +1847,10 @@ async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | nu
 		if (t.noticeReply && t.tellPerson !== true) await deliverNoticeReply(t.noticeReply, agentStats, false);
 		return false;
 	}
-	// The final render rides the answer post (item 9b7455df): the server
-	// REPLACES the fold-merged accumulation with this canonical final render —
-	// every tool closed, the whole segment's thinking — so the preserved
-	// 'Show work' is exact, and one fewer post is spent. It renders at the
-	// larger final cap: the live-tick 12k window would discard earlier rounds
-	// the fold had preserved. A segment with no answer still flushes its
-	// trail the old way so the work is visible.
-	const finalTrail = t.trail.render(FINAL_TRAIL_CHARS, false);
+	// A real answer can carry final events. With no answer, flush only the events.
 	const finalEvents = t.trail.events();
-	const activityTrail = finalEvents.length > 0 ? finalTrail : undefined;
 	const plan = t.speechManaged || !getBond()?.sessionId ? { kind: "none" as const } : planSettle(t.tracker, true);
-	debug("settle segment", { completeTurn, planFinal: plan.kind === "final", planMirror: plan.kind === "local_mirror", trailChars: finalTrail.length, answerChars: t.tracker.lastAssistantText.length, pendingBg: t.tracker.pendingBackgroundTasks().length, harness: t.tracker.userKind === "harness", bound: Boolean(t.commandTurnId || t.commandMessageId) });
+	debug("settle segment", { completeTurn, planFinal: plan.kind === "final", planMirror: plan.kind === "local_mirror", trailEventCount: finalEvents.length, answerChars: t.tracker.lastAssistantText.length, pendingBg: t.tracker.pendingBackgroundTasks().length, harness: t.tracker.userKind === "harness", bound: Boolean(t.commandTurnId || t.commandMessageId) });
 	// Context-injection / leftover harness segments never leave room content
 	// (60cf5f00). A background-completion wake MAY speak (its own bubble) and
 	// flushes its trail like any segment.
@@ -1922,14 +1909,14 @@ async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | nu
 		if (!answerStored) surfaceRefusal("answer", answerStatus, answerRefusal);
 		return promptStored && answerStored;
 	}
-	if (t.trailDelivery.dirty && !t.trailDelivery.blocked && activityTrail && !t.receiptBatch.suppressEmptyFallback(t.revision)) {
+	if (t.trailDelivery.dirty && !t.trailDelivery.blocked && finalEvents.length > 0 && !t.receiptBatch.suppressEmptyFallback(t.revision)) {
 		if (isAutomationSegment(t)) return false;
 		if (!getBond()?.sessionId) return false;
 		const snapshot = t.trailDelivery.begin();
 		if (snapshot === null) return false;
 		let capturedStatus: "skipped" | "rejected" | "malformed" | undefined;
 		let capturedRefusal: PostSessionRefusal | undefined;
-		const stored = await postToSession(activityTrail, {
+		const stored = await postToSession(undefined, {
 			phase: "trail",
 			isCurrent: t.canPost,
 			commandTurnId: t.commandTurnId,

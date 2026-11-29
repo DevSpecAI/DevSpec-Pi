@@ -226,7 +226,7 @@ test("remote wiring suppresses only fallback trail and still exact-completes act
 	const answerEnd = remote.indexOf("async function settleTurn", answerStart);
 	const answer = remote.slice(answerStart, answerEnd);
 	assert.match(answer, /plan\.kind === "final"[^]*postToSession/);
-	assert.match(answer, /t\.trailDelivery\.dirty && !t\.trailDelivery\.blocked && activityTrail && !t\.receiptBatch\.suppressEmptyFallback\(t\.revision\)/);
+	assert.match(answer, /t\.trailDelivery\.dirty && !t\.trailDelivery\.blocked && finalEvents\.length > 0 && !t\.receiptBatch\.suppressEmptyFallback\(t\.revision\)/);
 	const startHandler = remote.slice(remote.indexOf('pi.on("tool_execution_start"'), remote.indexOf('pi.on("tool_execution_update"'));
 	assert.match(startHandler, /potentialReceipt[^]*receiptBatch\.start[^]*await trackedTurn\.trailPostFence\.drain\(\)[^]*turn === trackedTurn[^]*trackedTurn\.revision === revision[^]*ctx\.abort\(\)/);
 	const resetStart = remote.indexOf("function resetDirectedQuestionReceiptBatch");

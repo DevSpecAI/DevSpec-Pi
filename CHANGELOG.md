@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.11 - 2026-11-28
+
+- Pi sends Significant activity as structured steps, without making a second text copy. Spoken replies and error messages still arrive as before. Requires the DevSpec server update that accepts Activity without message text.
+
 ## 0.15.10 - 2026-11-28
 
 - When you start background jobs from a terminal that isn’t attached to a room, Pi reports the prompt once and stays Working until the last job finishes, even if the jobs don’t send completion notifications.

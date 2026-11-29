@@ -101,7 +101,7 @@ const DEBUG_FIELDS = {
 	"session enriched": ["titlePresent", "ownerPresent", "tail", "agenda", "attachContext"],
 	"session enrich error": ["errorPresent"],
 	"session enrich fetch failed": ["resultChars"],
-	"settle segment": ["completeTurn", "trailChars", "planFinal", "planMirror", "answerChars", "pendingBg", "harness", "bound"],
+	"settle segment": ["completeTurn", "trailEventCount", "planFinal", "planMirror", "answerChars", "pendingBg", "harness", "bound"],
 	"settle segment not attached": [],
 	"wake adopted command turn": [],
 	"settleTurn: no turn state": [],

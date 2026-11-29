@@ -2,13 +2,13 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: 8cf5e2c6fa2c8916eb62a24fe2938fe136a71e156e397933b285f2cf57dd759f
+ * Schema fingerprint: 3686f645e451f73509070b3bb577cdefd328a4925a048a144ff6cb7bcb2e100a
  * Description fingerprint: 3d37ca2d5990b7395de7929a26c93c8bd2eb4929000026b895ebff1a5d46d9fc
- * Regenerated: 2026-11-27T08:47:28.712Z
+ * Regenerated: 2026-11-29T00:12:38.620Z
  */
-export const MCP_CATALOG_FINGERPRINT = "8cf5e2c6fa2c8916eb62a24fe2938fe136a71e156e397933b285f2cf57dd759f";
+export const MCP_CATALOG_FINGERPRINT = "3686f645e451f73509070b3bb577cdefd328a4925a048a144ff6cb7bcb2e100a";
 export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "3d37ca2d5990b7395de7929a26c93c8bd2eb4929000026b895ebff1a5d46d9fc";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-27T08:47:28.712Z";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-29T00:12:38.621Z";
 export const TOOL_CATALOG_VERSION = "4371ed6b40d8060fbbae56d0424edd3d80a0b4ecc8b8df2bbddb0c67fb838ed8";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
@@ -16386,7 +16386,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"message": {
 					"type": "string",
 					"maxLength": 100000,
-					"description": "The message, in Markdown. With phase trail, your whole live work output for the turn so far; with turn_kind local_prompt, the prompt exactly as the person typed it."
+					"description": "The message, in Markdown; with turn_kind local_prompt, the prompt exactly as the person typed it. Required for every post except phase trail, which carries its steps in trail_events: leave message out there, since DevSpec keeps no text from it."
 				},
 				"reply_to_message_id": {
 					"type": "string",
@@ -16416,7 +16416,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"answer",
 						"error"
 					],
-					"description": "answer: a message people read in the room. Use it for everything you write for a person, progress while you keep working included. trail: live work output, such as terminal and tool output, shown under your Technical details and never in the conversation, so a person reading the room does not see it; send it about once a second, not per line. needs_input: the turn is blocked on the person (pass needs_input); it stays open. error: the turn failed; the turn ends in an error state. trail and needs_input need connection_id and an open turn. Omitted: answer."
+					"description": "answer: a message people read in the room. Use it for everything you write for a person, progress while you keep working included. trail: a live Activity update while you work. Send the new or changed steps in trail_events; DevSpec keeps nothing else from it, and it never appears in the conversation. Send it at most about once a second. needs_input: the turn is blocked on the person (pass needs_input); it stays open. error: the turn failed; the turn ends in an error state. trail and needs_input need connection_id and an open turn. Omitted: answer."
 				},
 				"needs_input": {
 					"type": "object",
@@ -16448,7 +16448,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"work_trail": {
 					"type": "string",
-					"description": "phase answer or error only: your final rendering of the turn's work, which replaces the accumulated trail shown under Show work. Omitted: the accumulated trail is kept."
+					"description": "Not kept: DevSpec stores no text rendering of your work in the room. Send your steps in trail_events instead."
 				},
 				"trail_events": {
 					"type": "array",
@@ -16669,10 +16669,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
 				}
-			},
-			"required": [
-				"message"
-			]
+			}
 		},
 		"inputSchema": {
 			"type": "object",
@@ -16796,7 +16793,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"message": {
 					"type": "string",
 					"maxLength": 100000,
-					"description": "The message, in Markdown. With phase trail, your whole live work output for the turn so far; with turn_kind local_prompt, the prompt exactly as the person typed it."
+					"description": "The message, in Markdown; with turn_kind local_prompt, the prompt exactly as the person typed it. Required for every post except phase trail, which carries its steps in trail_events: leave message out there, since DevSpec keeps no text from it."
 				},
 				"reply_to_message_id": {
 					"type": "string",
@@ -16826,7 +16823,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"answer",
 						"error"
 					],
-					"description": "answer: a message people read in the room. Use it for everything you write for a person, progress while you keep working included. trail: live work output, such as terminal and tool output, shown under your Technical details and never in the conversation, so a person reading the room does not see it; send it about once a second, not per line. needs_input: the turn is blocked on the person (pass needs_input); it stays open. error: the turn failed; the turn ends in an error state. trail and needs_input need connection_id and an open turn. Omitted: answer."
+					"description": "answer: a message people read in the room. Use it for everything you write for a person, progress while you keep working included. trail: a live Activity update while you work. Send the new or changed steps in trail_events; DevSpec keeps nothing else from it, and it never appears in the conversation. Send it at most about once a second. needs_input: the turn is blocked on the person (pass needs_input); it stays open. error: the turn failed; the turn ends in an error state. trail and needs_input need connection_id and an open turn. Omitted: answer."
 				},
 				"needs_input": {
 					"type": "object",
@@ -16858,7 +16855,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"work_trail": {
 					"type": "string",
-					"description": "phase answer or error only: your final rendering of the turn's work, which replaces the accumulated trail shown under Show work. Omitted: the accumulated trail is kept."
+					"description": "Not kept: DevSpec stores no text rendering of your work in the room. Send your steps in trail_events instead."
 				},
 				"trail_events": {
 					"type": "array",
@@ -17087,10 +17084,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
 				}
-			},
-			"required": [
-				"message"
-			]
+			}
 		},
 		"kind": "never_model"
 	},
@@ -19679,7 +19673,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"busy": {
 					"type": "boolean",
-					"description": "With status live: true while a turn is running (re-assert on keep-alives), false when idle; omit to leave unchanged. It keeps an activity you started alive but never starts a delivered command: call report_pickup when you start one. The strings \"true\" and \"false\" are accepted."
+					"description": "With status live: true while a turn is running (re-assert on keep-alives), false when idle; omit to leave unchanged. It keeps an activity you started alive, or opens/sustains a non-command working attempt when paired with a non-command work_subject, and never starts a delivered room command: call report_pickup when you start one. The strings \"true\" and \"false\" are accepted."
 				},
 				"check_tier": {
 					"type": "string",
@@ -19946,12 +19940,60 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"busy": {
 					"type": "boolean",
-					"description": "With status live: true while a turn is running (re-assert on keep-alives), false when idle; omit to leave unchanged. It keeps an activity you started alive but never starts a delivered command: call report_pickup when you start one. The strings \"true\" and \"false\" are accepted."
+					"description": "With status live: true while a turn is running (re-assert on keep-alives), false when idle; omit to leave unchanged. It keeps an activity you started alive, or opens/sustains a non-command working attempt when paired with a non-command work_subject, and never starts a delivered room command: call report_pickup when you start one. The strings \"true\" and \"false\" are accepted."
 				},
 				"progress_marker": {
 					"type": "string",
 					"x-devspec-host-only": true,
-					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the staleness bound is declined and the attempt expires on its lease. Omit it for unconditional renewal."
+					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the 24-hour last-resort staleness bound is declined and cannot reopen an expired attempt. Omit it for unconditional renewal."
+				},
+				"work_subject": {
+					"x-devspec-host-only": true,
+					"oneOf": [
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"server_notice",
+										"system_notice",
+										"check_job",
+										"automation_run",
+										"command"
+									]
+								},
+								"id": {
+									"type": "string",
+									"format": "uuid"
+								}
+							},
+							"required": [
+								"kind",
+								"id"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"terminal"
+									]
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Host-only. Mechanically reported wake/work subject for this turn: {kind: 'server_notice'|'system_notice'|'check_job'|'automation_run'|'command', id: '<uuid>'} or {kind: 'terminal'}, or null to clear. Non-command subjects decouple live Working state from chat turns without starting or retiring waiting room commands. Omitted: unchanged."
 				},
 				"check_tier": {
 					"type": "string",
@@ -20459,7 +20501,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"busy": {
 					"type": "boolean",
-					"description": "true while a turn is running, false when idle. Omit to leave unchanged. busy:true keeps an activity you started alive but never starts a delivered command: call report_pickup when you start one. busy:false does not close an activity whose lease is still running; report_complete does. The strings \"true\" and \"false\" are accepted."
+					"description": "true while a turn is running, false when idle. Omit to leave unchanged. busy:true keeps an activity you started alive, or opens/sustains a non-command working attempt when paired with a non-command work_subject, and never starts a delivered room command: call report_pickup when you start one. busy:false does not close an activity whose lease is still running; report_complete does. The strings \"true\" and \"false\" are accepted."
 				},
 				"check_tier": {
 					"type": "string",
@@ -21034,12 +21076,60 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"busy": {
 					"type": "boolean",
-					"description": "true while a turn is running, false when idle. Omit to leave unchanged. busy:true keeps an activity you started alive but never starts a delivered command: call report_pickup when you start one. busy:false does not close an activity whose lease is still running; report_complete does. The strings \"true\" and \"false\" are accepted."
+					"description": "true while a turn is running, false when idle. Omit to leave unchanged. busy:true keeps an activity you started alive, or opens/sustains a non-command working attempt when paired with a non-command work_subject, and never starts a delivered room command: call report_pickup when you start one. busy:false does not close an activity whose lease is still running; report_complete does. The strings \"true\" and \"false\" are accepted."
 				},
 				"progress_marker": {
 					"type": "string",
 					"x-devspec-host-only": true,
-					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the staleness bound is declined and the attempt expires on its lease. Omit it for unconditional renewal."
+					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the 24-hour last-resort staleness bound is declined and cannot reopen an expired attempt. Omit it for unconditional renewal."
+				},
+				"work_subject": {
+					"x-devspec-host-only": true,
+					"oneOf": [
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"server_notice",
+										"system_notice",
+										"check_job",
+										"automation_run",
+										"command"
+									]
+								},
+								"id": {
+									"type": "string",
+									"format": "uuid"
+								}
+							},
+							"required": [
+								"kind",
+								"id"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"terminal"
+									]
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Host-only. Mechanically reported wake/work subject for this turn: {kind: 'server_notice'|'system_notice'|'check_job'|'automation_run'|'command', id: '<uuid>'} or {kind: 'terminal'}, or null to clear. Non-command subjects decouple live Working state from chat turns without starting or retiring waiting room commands. Omitted: unchanged."
 				},
 				"check_tier": {
 					"type": "string",
@@ -21514,6 +21604,54 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "Host-only. The dismissal claim token."
 				},
+				"work_subject": {
+					"x-devspec-host-only": true,
+					"oneOf": [
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"server_notice",
+										"system_notice",
+										"check_job",
+										"automation_run",
+										"command"
+									]
+								},
+								"id": {
+									"type": "string",
+									"format": "uuid"
+								}
+							},
+							"required": [
+								"kind",
+								"id"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"terminal"
+									]
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Host-only. Mechanically reported wake/work subject for a non-command turn (server_notice, system_notice, check_job, automation_run, or terminal). Opens or refreshes a source-less working attempt without picking up, retiring, or marking delivered any waiting room command. Must not be mixed with command_turn_id, attempt_id, local_activity_version, speech_scope, or interaction identity."
+				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
@@ -21750,7 +21888,55 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"progress_marker": {
 					"type": "string",
 					"x-devspec-host-only": true,
-					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the staleness bound is declined and the attempt expires on its lease. Omit it for unconditional renewal."
+					"description": "Host-only. An opaque progress token, such as your count of session events. Once you send one, the working lease renews only while it keeps changing; a token frozen past the 24-hour last-resort staleness bound is declined and the attempt expires on its lease. Omit it for unconditional renewal."
+				},
+				"work_subject": {
+					"x-devspec-host-only": true,
+					"oneOf": [
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"server_notice",
+										"system_notice",
+										"check_job",
+										"automation_run",
+										"command"
+									]
+								},
+								"id": {
+									"type": "string",
+									"format": "uuid"
+								}
+							},
+							"required": [
+								"kind",
+								"id"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"enum": [
+										"terminal"
+									]
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"additionalProperties": false
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Host-only. Mechanically reported wake/work subject to record or update when the keepalive succeeds; ignored when the keepalive is declined as stale. Omitted: unchanged."
 				},
 				"interaction_event_id": {
 					"type": "string",

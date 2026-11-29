@@ -38,11 +38,21 @@ import { keptOutOfWorkTrail } from "./run-voice.ts";
  */
 const TRAIL_SEQ_KEY = Symbol.for("devspec.pi.trail-seq.v1");
 
-export function nextTrailSeq(): number {
+function trailSeqStore(): { last: number } {
 	const root = globalThis as typeof globalThis & { [TRAIL_SEQ_KEY]?: { last: number } };
-	const store = root[TRAIL_SEQ_KEY] ??= { last: 0 };
+	return root[TRAIL_SEQ_KEY] ??= { last: 0 };
+}
+
+export function nextTrailSeq(): number {
+	const store = trailSeqStore();
 	store.last += 1;
 	return store.last;
+}
+
+/** DevSpec says `seq` is already taken in a piece of work: never hand that number, or any lower one, out again. */
+export function skipTrailSeqsThrough(seq: number): void {
+	const store = trailSeqStore();
+	if (Number.isInteger(seq) && seq > store.last) store.last = seq;
 }
 
 /**
@@ -241,9 +251,11 @@ export class TrailBuilder {
 	private readonly acknowledged = new Map<number, number>();
 
 	private readonly allocateSeq: () => number;
+	private readonly skipSeqsThrough: (seq: number) => void;
 
-	constructor(allocateSeq: () => number = nextTrailSeq) {
+	constructor(allocateSeq: () => number = nextTrailSeq, skipSeqsThrough: (seq: number) => void = skipTrailSeqsThrough) {
 		this.allocateSeq = allocateSeq;
+		this.skipSeqsThrough = skipSeqsThrough;
 	}
 
 	private changed(entry: TrailEntry): void {
@@ -372,11 +384,39 @@ export class TrailBuilder {
 		return { events: owed.map(projectEntry), versions: owed.map((e) => [e.seq, e.version] as const) };
 	}
 
-	/** DevSpec stored this update: the versions it carried are delivered. */
-	acknowledge(update: TrailUpdate): void {
+	/**
+	 * DevSpec stored this update: the versions it carried are delivered, except
+	 * the step numbers it says it refused (`refused`), which stay owed.
+	 */
+	acknowledge(update: TrailUpdate, refused: readonly number[] = []): void {
+		const notStored = new Set(refused);
 		for (const [seq, version] of update.versions) {
+			if (notStored.has(seq)) continue;
 			if (version > (this.acknowledged.get(seq) ?? 0)) this.acknowledged.set(seq, version);
 		}
+	}
+
+	/**
+	 * DevSpec refused these step numbers because each already belongs to a
+	 * different step in this work (`step_conflicts`). Give each of those steps a
+	 * new number above every number handed out so far and above the refused
+	 * ones, so it is owed again and goes with the next update. A renumbered step
+	 * can be refused again only if its new number is also taken, and a piece of
+	 * work holds finitely many steps, so this always ends. Returns how many steps
+	 * were renumbered.
+	 */
+	renumber(refused: readonly number[]): number {
+		if (refused.length === 0) return 0;
+		this.skipSeqsThrough(Math.max(...refused));
+		const taken = new Set(refused);
+		let renumbered = 0;
+		for (const entry of this.entries) {
+			if (!taken.has(entry.seq)) continue;
+			entry.seq = this.allocateSeq();
+			this.changed(entry);
+			renumbered += 1;
+		}
+		return renumbered;
 	}
 }
 

@@ -271,6 +271,8 @@ class ScriptedDevspec {
 	failNonCommandPickup = false;
 	/** Activity updates still to drop in transit (the request is made, the answer never comes back). */
 	dropTrailPosts = 0;
+	/** Activity updates whose first step number DevSpec reports as already taken (DevSpecV2 #1743 step_conflicts). */
+	conflictTrailPosts = 0;
 	/** The attempt DevSpec resolves a trail with no command identity to: the newest one a work_subject pickup opened. */
 	private workSubjectAttemptId: string | null = null;
 	terminalPickupGate?: Promise<void>;
@@ -416,6 +418,9 @@ class ScriptedDevspec {
 					}
 					if (args?.phase === "trail" && !args?.command_turn_id && !args?.command_turn_unbound) {
 						const attemptId = this.workSubjectAttemptId ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+						const steps = (args.trail_events ?? []) as Array<{ seq: number }>;
+						const conflicts = this.conflictTrailPosts > 0 && steps.length > 0 ? [steps[0]!.seq] : [];
+						if (conflicts.length > 0) this.conflictTrailPosts -= 1;
 						return textResult({
 							delivery: { status: "stored", message_id: attemptId },
 							session_id: this.attachedSessionId,
@@ -423,7 +428,10 @@ class ScriptedDevspec {
 							attempt_id: attemptId,
 							phase: "trail",
 							diagnostics_only: true,
-							work_trail_chars: String(args.message ?? "").length,
+							steps_received: steps.length,
+							steps_written: steps.length - conflicts.length,
+							step_conflicts: conflicts,
+							...(conflicts.length > 0 ? { step_conflicts_note: "These step numbers already belong to different steps in this work, so these steps were not stored. Give every step in one piece of work its own number." } : {}),
 						});
 					}
 					return textResult({
@@ -1464,4 +1472,52 @@ test("during a long room command each live update carries only new or changed st
 		assert.equal("trail_events" in (post.args ?? {}), false, "no step list rides speech or the answer");
 	}
 	assert.deepEqual(pi.warnings, []);
+});
+
+test("a step DevSpec refuses for a taken number is renumbered and lands, with DevSpec's reason shown once", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	srv.conflictTrailPosts = 1;
+	await runCheckJob(pi, CHECK_JOB_ID, 1, "taken-1");
+	const updates = srv.callsOf("post_session_message");
+	assert.equal(updates.length, 2, "the refused step goes again in its own update");
+	const [refused, resent] = updates.map((call) => stepsOf(call).map((step) => step.seq));
+	assert.equal(resent!.length, 1);
+	assert.ok(resent![0]! > refused![0]!, "under a new, higher number");
+	assertBackgroundActivity(updates[1]!, ["read"]);
+	assert.ok(srv.calls.indexOf(updates[1]!) < srv.calls.indexOf(srv.callsOf("report_complete")[0]!), "landed before the work closed");
+	assert.equal(pi.warnings.length, 1);
+	assert.match(pi.warnings[0]!, /^DevSpec remote: DevSpec already holds a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again\. DevSpec's reply: /);
+	assert.ok(pi.warnings[0]!.includes(`"step_conflicts":[${refused![0]}]`));
+});
+
+test("a check job whose pickup opened no attempt in a room sends nothing and counts its steps in the terminal", async () => {
+	srv.failNonCommandPickup = true;
+	const pi = await loadRemote();
+	await pi.start();
+	const checkEnvelope = {
+		id: CHECK_JOB_ID, kind: "check_job", check_job_id: CHECK_JOB_ID, check_kind: "conflict_decisions",
+		record: { type: "task", id: "9b2d6c1e-1111-4222-8333-444455556666", title: "Pickup failure" },
+		entries: 1, yours: false, offered_at: "2026-11-29T02:00:00.000Z", delivery_connection_id: CONNECTION,
+	};
+	srv.rememberDispatch(CHECK_JOB_ID, checkEnvelope);
+	srv.enqueuePoll({
+		connection_id: CONNECTION, session_id: ROOM_SESSION, attached_at: "2026-11-28T00:00:00.000Z", speech_attachment_id: "att-1",
+		changed: false, dispatches: [checkEnvelope], dispatch_cursor: "disp-orphan", cursor_v2: null,
+		system_notice_version: 3, system_notice_cursor: null, system_notices: [],
+	});
+	await until(() => pi.sentUserMessages.length === 1, 2_000, "check job delivered");
+	const wakeMsg = pi.sentUserMessages[0]!;
+	pi.setIdle(false);
+	await pi.run("before_agent_start", { prompt: wakeMsg });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: wakeMsg } });
+	await pi.run("tool_execution_start", { toolCallId: "o1", toolName: "read", args: { path: "docs/spec.md" } });
+	await pi.run("tool_execution_end", { toolCallId: "o1", toolName: "read", result: { content: [] }, isError: false });
+	await until(() => srv.callsOf("report_pickup").length === 1, 2_000, "failed pickup attempted");
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	await until(() => pi.warnings.length === 1, 2_000, "missing steps reported");
+	assert.equal(srv.callsOf("post_session_message").length, 0, "nothing to file them on, so nothing is sent");
+	assert.equal(pi.warnings[0], "DevSpec remote: 1 Activity step from this work is missing from the room's Activity: DevSpec did not open a place for this work when it started, so there was nowhere to put them.");
 });

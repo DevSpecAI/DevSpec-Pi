@@ -165,6 +165,24 @@ test("a progress update that changes nothing a step shows is not a change to res
 	assert.equal(t.hasUnacknowledged, false);
 });
 
+test("a step DevSpec refused for a taken number stays owed under a new number above every one handed out (249a7090)", () => {
+	let next = 10;
+	let skippedThrough = 0;
+	const t = new TrailBuilder(() => next++, (seq) => { skippedThrough = seq; if (seq >= next) next = seq + 1; });
+	t.toolStart("tool-1", "bash", { command: "npm test" });
+	t.toolStart("tool-2", "read", { path: "a.ts" });
+	const update = t.unacknowledged()!;
+	// DevSpec stored step 10 and refused step 11, which another step in this work already holds.
+	t.acknowledge(update, [11]);
+	assert.deepEqual(t.unacknowledged()!.events.map((event) => event.seq), [11], "the refused step is not acknowledged");
+	assert.equal(t.renumber([11]), 1);
+	assert.equal(skippedThrough, 11, "numbers up to the taken one are never handed out again");
+	const resend = t.unacknowledged()!;
+	assert.deepEqual(resend.events.map((event) => ["name" in event ? event.name : "", event.seq]), [["read", 12]]);
+	assert.deepEqual(t.events().map((event) => event.seq), [10, 12], "every step keeps a distinct number");
+	assert.equal(t.renumber([]), 0);
+});
+
 test("tool trails fail closed around private args and exact result bodies", () => {
 	const secret = "NESTED_PRIVATE_SENTINEL_7f81e";
 	const privateBody = `personal instructions ${secret}`;

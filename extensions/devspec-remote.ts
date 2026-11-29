@@ -103,7 +103,8 @@ import {
 import { unwrapMcpResult } from "./core/result.ts";
 import { bondedRemoteAction, namedSessionFromRemoteArg } from "./core/remote-session-arg.ts";
 import { shapeTranscript } from "./core/attach-context.ts";
-import { extractPostSessionRefusal, parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, type PostSessionRefusal, type TrailStopStatus } from "./core/post-session-receipt.ts";
+import { extractPostSessionRefusal, nextTrailDelayMs, parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TRAIL_TICK_MS, TrailDeliveryState, trailStepConflictNotice, type PostSessionRefusal, type TrailStepConflicts, type TrailStopStatus } from "./core/post-session-receipt.ts";
+import { SourceLessAttemptGate } from "./core/source-less-attempts.ts";
 import { extractAssistantParts, extractText, TrailBuilder, type TrailUpdate } from "./core/trail.ts";
 import { SubagentFleetClient, type SubagentFleetSnapshot } from "./core/subagent-fleet.ts";
 import { BackgroundWorkObserver, backgroundTaskFromLaunch, backgroundTasksFromManagement, type BackgroundObservation } from "./core/background-observer.ts";
@@ -557,6 +558,8 @@ interface TurnState {
 	workSubjectAttemptId?: string;
 	/** In-flight non-command pickup promise resolving to its confirmed attempt_id (or null on failure). */
 	workSubjectPickupReady?: Promise<string | null>;
+	/** This work's place among source-less work opened on the connection (SourceLessAttemptGate). */
+	workGeneration?: number;
 	/** Harness notice runs never post/complete owner command activity. */
 	completionNeutral: boolean;
 	/**
@@ -611,17 +614,6 @@ interface TurnState {
 	lastPostAt: number;
 }
 
-/**
- * Adaptive trail cadence (learned the hard way: 1/sec flat blew the 60
- * req/min per-token budget on a multi-minute turn — every later tick then
- * retried into the limiter). First post lands fast so the bubble opens;
- * the gap then doubles to a 10s ceiling. ~20 posts for a 3-minute turn
- * instead of ~180.
- */
-export function nextTrailDelayMs(postsSoFar: number): number {
-	return Math.min(1_000 * 2 ** postsSoFar, 10_000);
-}
-
 let turn: TurnState | null = null;
 let systemNoticeTurnPending = false;
 let systemNoticeRunActive = false;
@@ -630,6 +622,9 @@ let nextRunWorkSubject: WorkSubject | null = null;
 let parkedWorkSubject: NonCommandWorkSubject | null = null;
 let parkedWorkSubjectAttemptId: string | undefined = undefined;
 let parkedWorkSubjectPickupReady: Promise<string | null> | undefined = undefined;
+let parkedWorkGeneration: number | undefined = undefined;
+/** Orders background Activity against newer source-less work on this connection (item 249a7090). */
+const sourceLessAttempts = new SourceLessAttemptGate();
 let nextTurnRevision = 1;
 const pendingTerminalPosts = new Set<Promise<void>>();
 const commandTurnBindings = new CommandTurnBindings();
@@ -661,7 +656,6 @@ function setPumpWorkSubject(active: PumpState, subject: WorkSubject | null): voi
  */
 const activeCommandStyles = new Map<string, { id: string; responseStyleNotes: string[] }[]>();
 let lastCtx: ExtensionContext | null = null;
-const TRAIL_INTERVAL_MS = 1_000;
 
 /**
  * Create the RUN-scoped turn state, once (item cc9e8c43). pi fires turn_start
@@ -980,7 +974,7 @@ function ensureTurn(): void {
 	// a fresh run learns it from its first message.
 	turn = { revision, tracker: new TurnTracker(pendingBackgroundTaskIds), trail: new TrailBuilder(), completionNeutral: false, receiptBatch, trailPostFence: new TrailPostFence(), trailDelivery: new TrailDeliveryState(), canPost: capturePostAuthority(), interval: null, posts: 0, lastPostAt: 0, ...(segmentInputKind ? { requestKind: segmentInputKind } : {}) };
 	debug("ensureTurn: tracking (run-scoped)");
-	turn.interval = setInterval(trailTick, TRAIL_INTERVAL_MS);
+	turn.interval = setInterval(trailTick, TRAIL_TICK_MS);
 	// Don't hold the process open for the trail timer in headless runs.
 	if (typeof turn.interval.unref === "function") turn.interval.unref();
 }
@@ -1008,7 +1002,11 @@ function prepareLocalActivity(t: TurnState): Promise<string | null> {
 		expected_attached_at: attachedAt, expected_attachment_id: speechAttachmentId };
 	const key = JSON.stringify(scope);
 	const attemptId = randomUUID();
+	// A typed prompt's activity is source-less work too: background updates in
+	// flight settle before it opens, and none start after (item 249a7090).
+	const opening = sourceLessAttempts.open();
 	t.localActivityReady = (async () => {
+		await opening.settled;
 		const resolved = await resolveToken();
 		if (!resolved || !current()) return null;
 		const admitted = await startLocalActivity({ scope, attemptId,
@@ -1261,7 +1259,7 @@ function capturePostAuthority(): () => boolean {
 		(!active.stop || active.closing));
 }
 
-async function postToSession(message: string | undefined, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; trailEvents?: unknown; expectedAttemptId?: string; timeoutMs?: number; isCurrent?: () => boolean; agentStats?: AgentStatsReport; callerSurfacesRefusal?: boolean; callerOwnsFailure?: boolean; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed", refusal?: PostSessionRefusal) => void } = {}): Promise<boolean> {
+async function postToSession(message: string | undefined, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; trailEvents?: unknown; expectedAttemptId?: string; timeoutMs?: number; isCurrent?: () => boolean; agentStats?: AgentStatsReport; callerSurfacesRefusal?: boolean; callerOwnsFailure?: boolean; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed", refusal?: PostSessionRefusal) => void; onStepConflicts?: (conflicts: TrailStepConflicts) => void } = {}): Promise<boolean> {
 	const active = pump;
 	const bond = getBond();
 	const ctx = lastCtx;
@@ -1329,6 +1327,7 @@ async function postToSession(message: string | undefined, opts: { phase?: string
 			return failure(receipt.status, Boolean(opts.callerSurfacesRefusal && refusal));
 		}
 		opts.onReceipt?.(receipt.status);
+		if (receipt.stepConflicts) opts.onStepConflicts?.(receipt.stepConflicts);
 		debug("post stored", { idempotent: receipt.status === "idempotently_stored" });
 		if (authority.sessionId && !receipt.diagnosticsOnly) noteOwnRoomMessage(receipt.messageId);
 		if (isCurrent() && activeCommandTurnIdentity === parkedIdentity) {
@@ -1413,8 +1412,9 @@ function resetDirectedQuestionReceiptBatch(): void {
 function trailTick(): void {
 	const t = turn;
 	if (!t) return;
-	const route = trailRoute(t);
-	if (!route || route.awaitingAttempt) return;
+	const routing = trailRoute(t);
+	if (!("route" in routing)) return;
+	const { route } = routing;
 	if (t.receiptBatch.deferTrail(t.revision)) return;
 	const now = Date.now();
 	if (t.interaction && now - (t.lastInteractionKeepaliveAt ?? 0) >= 60_000) {
@@ -1439,11 +1439,22 @@ interface TrailRoute {
 		localTurn?: boolean;
 		interaction?: ExactInteractionContinuationIdentity;
 	};
-	/** The exact attempt the updates must land on, when Pi opened it itself. */
+	/** Background work: the attempt its own pickup opened, which the receipt must name. */
 	expectedAttemptId?: string;
-	/** The pickup that opens that attempt has not answered yet: nothing can go until it does. */
-	awaitingAttempt?: Promise<string | null>;
+	/** Background work: its place in SourceLessAttemptGate, checked again as the update starts. */
+	generation?: number;
 }
+
+/**
+ * Why a segment's steps do not go to Activity:
+ * - `outside_room`: there is no room to show them in, so nothing is sent;
+ * - `context_injection`: a run a context injection started leaves nothing in the room (60cf5f00);
+ * - `awaiting_attempt`: the pickup that opens the work's attempt has not answered yet;
+ * - `no_attempt`: background work whose pickup opened no attempt, so there is nothing to file them on;
+ * - `superseded`: newer source-less work opened since, and DevSpec would file them under it.
+ */
+type TrailUnrouted = "outside_room" | "context_injection" | "awaiting_attempt" | "no_attempt" | "superseded";
+type TrailRouting = { route: TrailRoute } | { unrouted: TrailUnrouted; awaitingAttempt?: Promise<string | null> };
 
 /** Work DevSpec sent rather than a person asked for: a notice, a check job, an automation run. */
 function isBackgroundSegment(t: TurnState): boolean {
@@ -1451,48 +1462,60 @@ function isBackgroundSegment(t: TurnState): boolean {
 }
 
 /**
- * Where this segment's steps go, or null when they have nowhere to show. Activity
- * shows in a room, so outside one nothing is sent (item 249a7090). A notice, check
- * job or automation run sends its steps to the source-less attempt report_pickup
- * opened for it, naming no command turn, so they appear in that room's Activity as
- * a person's command's do; with no confirmed attempt there is nothing to put them
- * on (a failed pickup, or a command parked on background work: 4284a43c). A
- * person's command, prompt or question answer posts under its own identity. A
- * segment a context injection started (not a completion wake) leaves nothing in
- * the room (60cf5f00).
+ * Where this segment's steps go (item 249a7090). Activity shows in a room, so
+ * outside one nothing is sent. A person's command, prompt or question answer
+ * posts under its own identity. A notice, check job or automation run posts
+ * naming no command, which DevSpec files on the connection's newest working
+ * source-less attempt (post_session_message has no field naming a background
+ * attempt), so it goes only while its own attempt is confirmed and still the
+ * newest source-less work Pi has opened (SourceLessAttemptGate).
  */
-function trailRoute(t: TurnState): TrailRoute | null {
-	if (!getBond()?.sessionId) return null;
+function trailRoute(t: TurnState): TrailRouting {
+	if (!getBond()?.sessionId) return { unrouted: "outside_room" };
 	if (isBackgroundSegment(t)) {
-		if (t.commandTurnId || t.commandMessageId || t.interaction) return null;
+		if (t.commandTurnId || t.commandMessageId || t.interaction) return { unrouted: "no_attempt" };
+		if (!sourceLessAttempts.isCurrent(t.workGeneration)) {
+			return { unrouted: t.workGeneration === undefined ? "no_attempt" : "superseded" };
+		}
 		const attemptId = t.workSubjectAttemptId;
-		if (attemptId) return { identity: {}, expectedAttemptId: attemptId };
-		return t.workSubjectPickupReady ? { identity: {}, awaitingAttempt: t.workSubjectPickupReady } : null;
+		if (attemptId) return { route: { identity: {}, expectedAttemptId: attemptId, generation: t.workGeneration } };
+		return t.workSubjectPickupReady
+			? { unrouted: "awaiting_attempt", awaitingAttempt: t.workSubjectPickupReady }
+			: { unrouted: "no_attempt" };
 	}
-	if (t.tracker.userKind === "harness" && !t.tracker.harnessSpeechAllowed) return null;
+	if (t.tracker.userKind === "harness" && !t.tracker.harnessSpeechAllowed) return { unrouted: "context_injection" };
 	return {
-		identity: {
-			commandTurnId: t.commandTurnId,
-			commandMessageId: t.commandMessageId,
-			commandTurnUnbound: isCommandTurnUnbound(t),
-			localTurn: isCommandTurnUnbound(t) && !t.interaction,
-			interaction: interactionIdentity(t.interaction),
+		route: {
+			identity: {
+				commandTurnId: t.commandTurnId,
+				commandMessageId: t.commandMessageId,
+				commandTurnUnbound: isCommandTurnUnbound(t),
+				localTurn: isCommandTurnUnbound(t) && !t.interaction,
+				interaction: interactionIdentity(t.interaction),
+			},
 		},
 	};
 }
 
-type TrailSendOutcome = "stored" | "nothing" | "busy" | "in_transit" | "refused" | "stale";
+type TrailSendOutcome = "stored" | "nothing" | "busy" | "in_transit" | "refused" | "stale" | "superseded";
 
 /**
- * Send the steps DevSpec has not acknowledged, once (item 249a7090). Stored: they
- * are acknowledged, and a step that changed again meanwhile stays owed. Failed in
- * transit (a timeout, a connection error, a lost response: no answer from DevSpec
- * at all): nothing is acknowledged, so the same steps go again with the next
- * update after `trailRetryDelayMs`; a resend is safe because DevSpec replaces a
- * step that arrives again under its number. Refused (DevSpec answered and did not
- * store them): Activity for this work stops, and DevSpec's structured reason is
- * kept and shown in the terminal. The builder and delivery state are captured up
- * front: a segment boundary can swap them while this is in flight.
+ * Send the steps DevSpec has not acknowledged, once (item 249a7090).
+ * - Stored: they are acknowledged, and a step that changed again meanwhile
+ *   stays owed. Steps the receipt lists in `step_conflicts` were not stored
+ *   (their numbers belong to other steps in this work): they are not
+ *   acknowledged, they get new numbers and go again, and DevSpec's reply is
+ *   kept and shown.
+ * - Failed in transit (a timeout, a connection error, a lost response: no
+ *   answer from DevSpec at all): nothing is acknowledged, so the same steps go
+ *   again after `trailRetryDelayMs`; a resend is safe because DevSpec replaces a
+ *   step that arrives again under its number.
+ * - Refused (DevSpec answered and did not store them, or filed them under other
+ *   work): Activity for this work stops, and the reason is kept and shown.
+ * - Superseded or stale: newer source-less work opened, or the room changed,
+ *   so there is nowhere left for them; the closing send counts them.
+ * The builder and delivery state are captured up front: a segment boundary can
+ * swap them while this is in flight.
  */
 async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSendOutcome> {
 	const trail = t.trail;
@@ -1502,7 +1525,8 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 	if (!delivery.begin(Date.now())) return "busy";
 	let refusedStatus: TrailStopStatus | undefined;
 	let refusal: PostSessionRefusal | undefined;
-	const stored = await postToSession(undefined, {
+	let conflicts: TrailStepConflicts | undefined;
+	const send = () => postToSession(undefined, {
 		phase: "trail",
 		isCurrent: t.canPost,
 		...route.identity,
@@ -1514,15 +1538,33 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 			if (status !== "stored" && status !== "idempotently_stored") refusedStatus = status;
 			if (reason) refusal = reason;
 		},
+		onStepConflicts: (found) => { conflicts = found; },
 	});
+	// Background work goes through the gate: it starts only while its work is still
+	// the newest source-less work, and newer work waits for it before opening.
+	const sending = route.generation !== undefined ? sourceLessAttempts.run(route.generation, send) : send();
+	if (!sending) {
+		delivery.abandon("superseded");
+		debug("trail superseded", { owedSteps: trail.unacknowledgedCount });
+		return "superseded";
+	}
+	const stored = await sending;
 	if (stored) {
-		trail.acknowledge(update);
-		delivery.stored();
+		trail.acknowledge(update, conflicts?.seqs);
+		delivery.stored(conflicts);
+		if (conflicts) {
+			const renumbered = trail.renumber(conflicts.seqs);
+			debug("trail step conflicts", { conflicts: conflicts.seqs.length, renumbered });
+			const notice = trailStepConflictNotice(conflicts);
+			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+			else console.error(notice);
+		}
 		return "stored";
 	}
 	if (refusedStatus) {
 		delivery.refused(refusedStatus, refusal);
-		debug("trail refused", { skipped: refusedStatus === "skipped", rejected: refusedStatus === "rejected", malformed: refusedStatus === "malformed", owedSteps: trail.unacknowledgedCount });
+		debug("trail refused", { skipped: refusedStatus === "skipped", rejected: refusedStatus === "rejected", malformed: refusedStatus === "malformed",
+			attemptMismatch: refusal?.reason === TRAIL_ATTEMPT_MISMATCH, owedSteps: trail.unacknowledgedCount });
 		const notice = delivery.refusalNotice();
 		if (notice) {
 			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
@@ -1533,7 +1575,7 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 	if (!t.canPost()) {
 		// The connection or room this segment belonged to changed before DevSpec
 		// answered: there is no longer anywhere for these steps to go.
-		delivery.abandon();
+		delivery.abandon("room_changed");
 		debug("trail abandoned", { owedSteps: trail.unacknowledgedCount });
 		return "stale";
 	}
@@ -1542,27 +1584,57 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 	return "in_transit";
 }
 
+/** Why owed steps did not reach the room's Activity, in the person's words. */
+function undeliveredStepsWhy(reason: TrailUnrouted | "room_changed" | "unconfirmed"): string {
+	switch (reason) {
+		case "no_attempt": return "DevSpec did not open a place for this work when it started, so there was nowhere to put them";
+		case "superseded": return "newer work started on this connection first, and DevSpec would have filed them under it";
+		case "room_changed": return "this Pi's connection or room changed before they were sent";
+		default: return "DevSpec did not confirm them";
+	}
+}
+
+/** Count owed steps in the terminal: undelivered steps are never dropped silently. */
+function reportUndeliveredSteps(count: number, reason: TrailUnrouted | "room_changed" | "unconfirmed"): void {
+	const steps = `${count} Activity step${count === 1 ? "" : "s"} from this work`;
+	const warning = reason === "unconfirmed"
+		? `DevSpec remote: ${steps} may be missing from the room's Activity: ${undeliveredStepsWhy(reason)}.`
+		: `DevSpec remote: ${steps} ${count === 1 ? "is" : "are"} missing from the room's Activity: ${undeliveredStepsWhy(reason)}.`;
+	if (safeHasUI(lastCtx)) notify(lastCtx, warning, "warning");
+	else console.error(warning);
+}
+
 /**
  * Before the post that closes a segment's work (its answer, error or completion),
  * send every step DevSpec has not acknowledged, so the work is never closed ahead
  * of its own steps; the closing post itself carries none (item 249a7090).
  * At most TRAIL_CLOSING_ATTEMPTS sends, waiting `trailRetryDelayMs` after each
- * failure in transit; steps still undelivered after that, or left when
- * the room changed, are counted in the terminal, never dropped silently. A
- * refusal was already reported when it happened.
+ * failure in transit. Steps that are still owed afterwards, or that had nowhere
+ * to go in the room (no attempt of their own, newer work in the way, the room
+ * changed), are counted in the terminal. A refusal was already reported when it
+ * happened. Outside a room, and for a run a context injection started, nothing
+ * is sent by design: Activity shows only in a room.
  */
 async function flushTrailBeforeClose(t: TurnState, attempts = TRAIL_CLOSING_ATTEMPTS): Promise<void> {
 	if (!t.trail?.hasUnacknowledged) return;
 	// Decided before the first await: message_start may reuse the segment object.
-	let route = trailRoute(t);
-	if (route?.awaitingAttempt) {
-		const attemptId = await route.awaitingAttempt;
-		route = attemptId ? { identity: {}, expectedAttemptId: attemptId } : null;
+	let routing = trailRoute(t);
+	if ("unrouted" in routing && routing.awaitingAttempt) {
+		const generation = t.workGeneration;
+		const attemptId = await routing.awaitingAttempt;
+		routing = !attemptId ? { unrouted: "no_attempt" }
+			: !sourceLessAttempts.isCurrent(generation) ? { unrouted: "superseded" }
+			: { route: { identity: {}, expectedAttemptId: attemptId, generation } };
 	}
-	if (!route) {
-		debug("trail not sent", { owedSteps: t.trail.unacknowledgedCount, attached: Boolean(getBond()?.sessionId) });
+	if (!("route" in routing)) {
+		const owed = t.trail.unacknowledgedCount;
+		debug("trail not sent", { owedSteps: owed, attached: routing.unrouted !== "outside_room" });
+		if (routing.unrouted !== "outside_room" && routing.unrouted !== "context_injection") {
+			reportUndeliveredSteps(owed, routing.unrouted === "awaiting_attempt" ? "no_attempt" : routing.unrouted);
+		}
 		return;
 	}
+	const { route } = routing;
 	// The question receipt that owns this batch closed the turn (canonical receipt takeover).
 	if (t.receiptBatch?.suppressEmptyFallback(t.revision)) return;
 	await t.trailPostFence?.drain();
@@ -1572,17 +1644,12 @@ async function flushTrailBeforeClose(t: TurnState, attempts = TRAIL_CLOSING_ATTE
 	for (let sent = 0; sent < attempts && t.trail.hasUnacknowledged && !t.trailDelivery.stopped; sent += 1) {
 		const waitMs = t.trailDelivery.waitMs(Date.now());
 		if (waitMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+		t.trailDelivery.resendNow();
 		const outcome = await sendTrailUpdate(t, route);
 		if (outcome !== "stored" && outcome !== "in_transit") break;
 	}
 	if (t.trail.hasUnacknowledged && !t.trailDelivery.refusedByDevspec) {
-		const count = t.trail.unacknowledgedCount;
-		const why = t.trailDelivery.stopped
-			? "this Pi's connection or room changed before they were sent"
-			: "DevSpec did not confirm them";
-		const warning = `DevSpec remote: ${count} Activity step${count === 1 ? "" : "s"} could not be delivered (${why}); they may be missing from the room's Activity.`;
-		if (safeHasUI(lastCtx)) notify(lastCtx, warning, "warning");
-		else console.error(warning);
+		reportUndeliveredSteps(t.trail.unacknowledgedCount, t.trailDelivery.localStop ?? "unconfirmed");
 	}
 }
 
@@ -1680,10 +1747,14 @@ function startWorkSubjectPickup(t: TurnState, workSubject: NonCommandWorkSubject
 	) return;
 	const revision = t.revision;
 	t.workSubjectPickupSent = true;
-	t.workSubjectPickupReady = reportWorkSubjectPickup(
+	// Older background work stops sending now, and this attempt opens only once its
+	// updates in flight have settled, so none of them can land on this work (249a7090).
+	const opening = sourceLessAttempts.open();
+	t.workGeneration = opening.generation;
+	t.workSubjectPickupReady = opening.settled.then(() => reportWorkSubjectPickup(
 		workSubject,
 		() => t.canPost() && t.revision === revision && (turn === t || turn === null),
-	).then((attemptId) => {
+	)).then((attemptId) => {
 		if (attemptId && t.revision === revision) {
 			t.workSubjectAttemptId = attemptId;
 		}
@@ -1863,6 +1934,10 @@ async function startInteractionContinuation(
 ): Promise<ReturnType<typeof parseInteractionContinuationStartResult>> {
 	if (pump !== active || active.stop) throw new Error("interaction pump authority changed");
 	const authority = capturePumpAuthority({ generation: active.generation, connectionId: active.bond.connectionId });
+	// The continuation's attempt is source-less work: background updates in flight
+	// settle before it opens, and none start after (item 249a7090).
+	await sourceLessAttempts.open().settled;
+	if (pump !== active || active.stop) throw new Error("interaction pump authority changed");
 	const resolved = await resolveToken();
 	if (!resolved) throw new Error("interaction continuation requires authentication");
 	const raw = await callDevspec(resolved.token, "report_pickup", {
@@ -2248,7 +2323,7 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
 	const t = turn;
 	if (!t) return;
 	if (t.interval) clearInterval(t.interval);
-	const interval = setInterval(trailTick, TRAIL_INTERVAL_MS);
+	const interval = setInterval(trailTick, TRAIL_TICK_MS);
 	if (typeof interval.unref === "function") interval.unref();
 	const next = new TurnTracker(pendingBackgroundTaskIds);
 	if (t.tracker.userText && !t.completionNeutral) next.carryUser(t.tracker.userText, t.tracker);
@@ -2274,6 +2349,7 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
 			workSubjectPickupSent: t.workSubjectPickupSent,
 			workSubjectAttemptId: t.workSubjectAttemptId,
 			workSubjectPickupReady: t.workSubjectPickupReady,
+			workGeneration: t.workGeneration,
 		}),
 		...(t.requestKind ? { requestKind: t.requestKind } : {}),
 		completionNeutral: t.completionNeutral,
@@ -2570,6 +2646,7 @@ async function stopPump(ctx: ExtensionContext | null, reason: "local_stop" | "ow
 	parkedWorkSubject = null;
 	parkedWorkSubjectAttemptId = undefined;
 	parkedWorkSubjectPickupReady = undefined;
+	parkedWorkGeneration = undefined;
 	active.workSubject = null;
 	active.workSubjectNeedsClear = false;
 	revokeSystemNoticeState(active.systemNoticeKey);
@@ -5611,11 +5688,13 @@ export default function (pi: ExtensionAPI) {
 				parkedWorkSubject = settlingTurn.workSubject;
 				parkedWorkSubjectAttemptId = settlingTurn.workSubjectAttemptId;
 				parkedWorkSubjectPickupReady = settlingTurn.workSubjectPickupReady;
+				parkedWorkGeneration = settlingTurn.workGeneration;
 			}
 		} else {
 			parkedWorkSubject = null;
 			parkedWorkSubjectAttemptId = undefined;
 			parkedWorkSubjectPickupReady = undefined;
+			parkedWorkGeneration = undefined;
 		}
 		if (pump && activityPolicy.reportPresence) {
 			pump.busy = keepWorking;
@@ -6000,6 +6079,7 @@ export default function (pi: ExtensionAPI) {
 				turn.workSubjectPickupSent = false;
 				turn.workSubjectPickupReady = undefined;
 				turn.workSubjectAttemptId = undefined;
+				turn.workGeneration = undefined;
 				turn.tellPerson = undefined;
 				turn.requestKind = segmentKind ?? "untyped";
 				turn.tracker.userMessage(text, { customType });
@@ -6050,6 +6130,7 @@ export default function (pi: ExtensionAPI) {
 						turn.workSubjectPickupSent = true;
 						turn.workSubjectAttemptId = parkedWorkSubjectAttemptId;
 						turn.workSubjectPickupReady = parkedWorkSubjectPickupReady;
+						turn.workGeneration = parkedWorkGeneration;
 						if (parkedWorkSubject.kind === "server_notice" || parkedWorkSubject.kind === "system_notice") {
 							turn.completionNeutral = true;
 						}

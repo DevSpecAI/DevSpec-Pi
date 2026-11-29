@@ -222,7 +222,7 @@ test("a check-job segment is nobody's request, and its steps go only to its own 
 	// steps go to Activity on the attempt their own pickup opened, and nothing goes without
 	// a room (item 249a7090). Behaviour: tests/work-subject-live.test.ts.
 	const route = remote.slice(remote.indexOf("function trailRoute("), remote.indexOf("type TrailSendOutcome"));
-	assert.match(route, /if \(!getBond\(\)\?\.sessionId\) return null;/);
+	assert.match(route, /if \(!getBond\(\)\?\.sessionId\) return \{ unrouted: "outside_room" \};/);
 	const background = remote.slice(remote.indexOf("function isBackgroundSegment("), remote.indexOf("function trailRoute("));
 	assert.match(background, /isAutomationSegment\(t\) \|\| segmentIsQuiet\(t\)/);
 });

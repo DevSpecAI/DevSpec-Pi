@@ -8,8 +8,19 @@ import { unwrapMcpResult } from "./result.ts";
 export type PostSessionRefusal = Record<string, unknown>;
 
 export type PostSessionReceipt =
-	| { status: "stored" | "idempotently_stored"; messageId: string; diagnosticsOnly?: true }
+	| { status: "stored" | "idempotently_stored"; messageId: string; diagnosticsOnly?: true; stepConflicts?: TrailStepConflicts }
 	| { status: "skipped" | "rejected" | "malformed"; refusal?: PostSessionRefusal };
+
+/**
+ * Steps a stored Activity update did NOT store, as DevSpec returns them
+ * (DevSpecV2 PR #1743): each number already belongs to a different step in
+ * this work. Kept whole: the numbers, DevSpec's note, and the receipt fields
+ * that came with them (requirement 4e32d1a5).
+ */
+export interface TrailStepConflicts {
+	seqs: number[];
+	detail: PostSessionRefusal;
+}
 
 export interface ExpectedPostReceipt {
 	connectionId: string;
@@ -38,6 +49,22 @@ export function extractPostSessionRefusal(details: unknown, text?: string): Post
 	if (typeof text === "string" && text.trim()) return { error: text.trim() };
 	if (typeof details === "string" && details.trim()) return { error: details.trim() };
 	return undefined;
+}
+
+/** Pi's own refusal reason when DevSpec filed an Activity update on other work than Pi opened for it. */
+export const TRAIL_ATTEMPT_MISMATCH = "attempt_mismatch";
+
+/** The step numbers a stored receipt says were refused, with everything DevSpec said about them. */
+function trailStepConflicts(data: Record<string, unknown>): TrailStepConflicts | undefined {
+	const raw = data.step_conflicts;
+	if (!Array.isArray(raw)) return undefined;
+	const seqs = raw.filter((seq): seq is number => typeof seq === "number" && Number.isInteger(seq) && seq > 0);
+	if (seqs.length === 0) return undefined;
+	const detail: PostSessionRefusal = { step_conflicts: raw };
+	for (const [key, value] of Object.entries(data)) {
+		if (key.startsWith("step_conflicts") || key.startsWith("steps_")) detail[key] = value;
+	}
+	return { seqs, detail };
 }
 
 /** Accept deployed text-JSON and structured MCP envelopes, never transport success alone. */
@@ -77,13 +104,13 @@ export function parsePostSessionReceipt(raw: unknown, expected: ExpectedPostRece
 			receipt.message_id !== data.attempt_id) return { status: "malformed" };
 		if (expected.attemptId !== undefined && data.attempt_id !== expected.attemptId) {
 			return { status: "malformed", refusal: {
-				reason: "attempt_mismatch",
-				error: "DevSpec stored these steps on a different piece of work than the one Pi opened for this work.",
+				reason: TRAIL_ATTEMPT_MISMATCH,
 				attempt_id: data.attempt_id,
 				expected_attempt_id: expected.attemptId,
 			} };
 		}
-		return { status: receipt.status, messageId: data.attempt_id, diagnosticsOnly: true };
+		const stepConflicts = trailStepConflicts(data);
+		return { status: receipt.status, messageId: data.attempt_id, diagnosticsOnly: true, ...(stepConflicts ? { stepConflicts } : {}) };
 	}
 	// A trail update meant for a known attempt must be confirmed on that attempt.
 	if (expected.phase === "trail" && expected.attemptId !== undefined) return { status: "malformed" };
@@ -126,30 +153,47 @@ export function formatPostSessionRefusal(
 }
 
 /**
- * First wait before an Activity update that failed in transit (a timeout, a
- * dropped connection, a lost response) is sent again. Two seconds is the
- * next-but-one of the 1-second update tick: a single blip is retried almost at
- * once, and a person watching the room sees the step within a few seconds.
+ * How often a running segment checks whether an Activity update is due. One
+ * second is DevSpec's own pace for phase trail ("send it at most about once a
+ * second").
  */
-export const TRAIL_RETRY_FIRST_MS = 2_000;
+export const TRAIL_TICK_MS = 1_000;
 
 /**
- * Longest wait between resends while Activity updates keep failing in transit.
- * Ten seconds is the slowest gap between ordinary updates (`nextTrailDelayMs`),
- * so a Pi whose updates are failing never writes to DevSpec more often than a
- * healthy one does (no retry storm while DevSpec is down or redeploying), and it
- * catches up within one ordinary gap once DevSpec answers again. There is no cap
- * on the number of resends while the work runs: its steps are still owed, and a
- * resend can never duplicate one, because DevSpec replaces a step that arrives
- * again under the same number.
+ * The longest gap between ordinary Activity updates, and the ceiling the gap
+ * doubles up to from TRAIL_TICK_MS (`nextTrailDelayMs`). Learned the hard way:
+ * a flat 1-second cadence blew the 60 requests-per-minute token budget on a
+ * multi-minute turn, and every later update then retried into the limiter. The
+ * first update lands fast and the gap doubles to 10 s: about 20 updates for a
+ * 3-minute turn instead of about 180. It is also the longest wait between
+ * resends of a failed update (`trailRetryDelayMs`), so a Pi whose updates are
+ * failing never writes to DevSpec more often than a healthy one does (no retry
+ * storm while DevSpec is down or redeploying) and catches up within one
+ * ordinary gap once DevSpec answers again.
  */
-export const TRAIL_RETRY_MAX_MS = 10_000;
+export const TRAIL_MAX_GAP_MS = 10_000;
 
-/** 2 s, 4 s, 8 s, then 10 s for as long as the failures continue. */
+/** 1 s, 2 s, 4 s, 8 s, then 10 s between ordinary updates. */
+export function nextTrailDelayMs(postsSoFar: number): number {
+	const posts = Number.isFinite(postsSoFar) ? Math.max(0, Math.floor(postsSoFar)) : 0;
+	return Math.min(TRAIL_MAX_GAP_MS, TRAIL_TICK_MS * 2 ** posts);
+}
+
+/**
+ * First wait before an Activity update that failed in transit (a timeout, a
+ * dropped connection, a lost response) is sent again: the next-but-one update
+ * tick. A single blip is retried almost at once, and a person watching the room
+ * sees the step within a few seconds. There is no cap on the number of resends
+ * while the work runs: its steps are still owed, and a resend can never
+ * duplicate one, because DevSpec replaces a step that arrives again under the
+ * same number.
+ */
+export const TRAIL_RETRY_FIRST_MS = 2 * TRAIL_TICK_MS;
+
+/** 2 s, 4 s, 8 s, then TRAIL_MAX_GAP_MS for as long as the failures continue. */
 export function trailRetryDelayMs(consecutiveFailures: number): number {
 	const failures = Number.isFinite(consecutiveFailures) ? Math.max(1, Math.floor(consecutiveFailures)) : 1;
-	// 2 ** 3 × 2 s already exceeds the cap; bounding the exponent keeps it finite.
-	return Math.min(TRAIL_RETRY_MAX_MS, TRAIL_RETRY_FIRST_MS * 2 ** Math.min(failures - 1, 3));
+	return Math.min(TRAIL_MAX_GAP_MS, TRAIL_RETRY_FIRST_MS * 2 ** (failures - 1));
 }
 
 /**
@@ -166,6 +210,13 @@ export const TRAIL_CLOSING_ATTEMPTS = 3;
 
 export type TrailStopStatus = "skipped" | "rejected" | "malformed";
 
+/** Why a segment's steps can no longer go, when it was not DevSpec refusing them. */
+export type TrailLocalStop =
+	/** The connection or room the segment belonged to changed. */
+	| "room_changed"
+	/** Newer source-less work opened, and DevSpec would file these steps under it. */
+	| "superseded";
+
 /**
  * The delivery state of one segment's Activity updates (DevSpec item 249a7090).
  * Which steps are owed lives in the TrailBuilder; this decides when the next
@@ -173,15 +224,17 @@ export type TrailStopStatus = "skipped" | "rejected" | "malformed";
  * - one update in flight at a time;
  * - a failure in transit (a timeout, a connection error, a lost response) is
  *   retried after `trailRetryDelayMs`, with the same steps and any new ones;
- * - only DevSpec refusing an update (an answer that it was not stored) stops
- *   Activity for this piece of work, and its structured refusal is kept whole
- *   for the terminal notice (requirement 4e32d1a5).
+ * - only DevSpec refusing an update stops Activity for this piece of work, and
+ *   its structured refusal is kept whole (requirement 4e32d1a5);
+ * - steps a stored update did not store (`step_conflicts`) are kept, with what
+ *   DevSpec said about them, every time it happens.
  */
 export class TrailDeliveryState {
 	private inFlight = false;
 	private failures = 0;
 	private retryAt = 0;
-	private stop: { status: TrailStopStatus | "stale"; refusal?: PostSessionRefusal } | null = null;
+	private stop: { status: TrailStopStatus; refusal?: PostSessionRefusal } | { local: TrailLocalStop } | null = null;
+	private readonly conflicts: TrailStepConflicts[] = [];
 
 	static formatRefusal(
 		refusal: PostSessionRefusal,
@@ -193,12 +246,16 @@ export class TrailDeliveryState {
 
 	/** An update is in flight, or Activity for this work has stopped. */
 	get blocked(): boolean { return this.inFlight || this.stop !== null; }
-	/** Activity for this work has stopped: DevSpec refused it, or the room it belongs to is gone. */
+	/** Activity for this work has stopped, for any reason. */
 	get stopped(): boolean { return this.stop !== null; }
 	/** DevSpec itself refused an update (not a local stop). */
-	get refusedByDevspec(): boolean { return this.stop !== null && this.stop.status !== "stale"; }
-	get refusal(): PostSessionRefusal | undefined { return this.stop?.refusal; }
+	get refusedByDevspec(): boolean { return this.stop !== null && "status" in this.stop; }
+	/** Why Pi itself stopped sending, if it did. */
+	get localStop(): TrailLocalStop | undefined { return this.stop && "local" in this.stop ? this.stop.local : undefined; }
+	get refusal(): PostSessionRefusal | undefined { return this.stop && "status" in this.stop ? this.stop.refusal : undefined; }
 	get consecutiveFailures(): number { return this.failures; }
+	/** Every set of step numbers DevSpec refused on a stored update, in the order they came. */
+	get stepConflicts(): readonly TrailStepConflicts[] { return this.conflicts; }
 
 	/** Whether an update may start now: none in flight, not stopped, and any resend due. */
 	canSend(now: number): boolean {
@@ -216,11 +273,12 @@ export class TrailDeliveryState {
 		return true;
 	}
 
-	/** DevSpec stored the update. */
-	stored(): void {
+	/** DevSpec stored the update; `conflicts` are steps in it that it refused to store. */
+	stored(conflicts?: TrailStepConflicts): void {
 		this.inFlight = false;
 		this.failures = 0;
 		this.retryAt = 0;
+		if (conflicts) this.conflicts.push(conflicts);
 	}
 
 	/** The update failed in transit: resend after the next backoff step. Returns the wait. */
@@ -238,22 +296,54 @@ export class TrailDeliveryState {
 		this.retryAt = 0;
 	}
 
+	/**
+	 * The caller has waited out the backoff itself: the resend is due now. A
+	 * timer can fire a millisecond before the wall clock reaches the due time,
+	 * and that must not turn the resend into a skipped one.
+	 */
+	resendNow(): void {
+		this.retryAt = 0;
+	}
+
 	/** DevSpec answered and did not store the update: Activity for this work stops. */
 	refused(status: TrailStopStatus, refusal?: PostSessionRefusal): void {
 		this.inFlight = false;
 		this.stop = { status, ...(refusal ? { refusal } : {}) };
 	}
 
-	/** This segment's connection or room changed: its steps have nowhere to go. */
-	abandon(): void {
+	/** Pi stops sending this segment's steps itself (see TrailLocalStop). */
+	abandon(reason: TrailLocalStop): void {
 		this.inFlight = false;
-		this.stop ??= { status: "stale" };
+		this.stop ??= { local: reason };
 	}
 
-	/** The terminal notice for a refusal, with DevSpec's structured reason whole. */
+	/** The terminal notice for a refusal: what happened in plain words, then DevSpec's own reply whole. */
 	refusalNotice(): string | null {
-		if (!this.stop || this.stop.status === "stale") return null;
-		const refusal = this.stop.refusal ?? { error: "DevSpec's reply did not confirm the steps were stored." };
-		return `${formatPostSessionRefusal(refusal, "trail", this.stop.status)}. Activity for this work stops here.`;
+		if (!this.stop || !("status" in this.stop)) return null;
+		return trailRefusalNotice(this.stop.refusal);
 	}
+}
+
+/**
+ * What the person reads in the terminal when Activity for a piece of work stops
+ * on a refusal. When Pi itself found the update filed under other work, the
+ * ids stay in the kept refusal and the debug log; the words say what happened.
+ * When DevSpec refused, its reply follows the sentence whole, credentials
+ * stripped (requirement 4e32d1a5).
+ */
+export function trailRefusalNotice(refusal: PostSessionRefusal | undefined): string {
+	if (refusal?.reason === TRAIL_ATTEMPT_MISMATCH) {
+		return "DevSpec remote: DevSpec filed this work's latest Activity update under different work, so Pi has stopped sending this work's steps rather than mix them into that work's Activity.";
+	}
+	const lead = "DevSpec remote: DevSpec did not store this work's latest Activity update, so Pi has stopped sending this work's steps.";
+	return refusal ? `${lead} DevSpec's reply: ${JSON.stringify(redactRefusalCredentials(refusal))}` : `${lead} DevSpec's reply could not be read as a confirmation.`;
+}
+
+/** The terminal notice when a stored update left some steps unstored because their numbers were taken. */
+export function trailStepConflictNotice(conflicts: TrailStepConflicts): string {
+	const count = conflicts.seqs.length;
+	const what = count === 1
+		? "a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again"
+		: `different steps under ${count} of this work's step numbers, so Pi gave those steps new numbers and is sending them again`;
+	return `DevSpec remote: DevSpec already holds ${what}. DevSpec's reply: ${JSON.stringify(redactRefusalCredentials(conflicts.detail))}`;
 }

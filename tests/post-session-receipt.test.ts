@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parsePostSessionReceipt, TRAIL_RETRY_FIRST_MS, TRAIL_RETRY_MAX_MS, trailRetryDelayMs, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { nextTrailDelayMs, parsePostSessionReceipt, TRAIL_MAX_GAP_MS, TRAIL_RETRY_FIRST_MS, TRAIL_TICK_MS, trailRetryDelayMs, TrailDeliveryState, trailRefusalNotice, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 
 const expected = { connectionId: "connection", sessionId: "session", phase: "answer" };
 const envelope = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
@@ -51,7 +51,10 @@ test("an update failed in transit is resent on a growing, capped wait; storage r
 	// 2 s, 4 s, 8 s, then 10 s for as long as failures continue (item 249a7090).
 	assert.deepEqual([1, 2, 3, 4, 5, 50].map(trailRetryDelayMs), [2_000, 4_000, 8_000, 10_000, 10_000, 10_000]);
 	assert.equal(trailRetryDelayMs(Number.NaN), TRAIL_RETRY_FIRST_MS);
-	assert.ok(TRAIL_RETRY_MAX_MS >= TRAIL_RETRY_FIRST_MS);
+	assert.equal(trailRetryDelayMs(10_000), TRAIL_MAX_GAP_MS, "no overflow however long failures last");
+	// One ceiling for both: a failing Pi never writes more often than a healthy one.
+	assert.equal(Math.max(...[0, 5, 50].map(nextTrailDelayMs)), TRAIL_MAX_GAP_MS);
+	assert.equal(nextTrailDelayMs(0), TRAIL_TICK_MS);
 	const delivery = new TrailDeliveryState();
 	const t0 = 1_000_000;
 	assert.equal(delivery.begin(t0), true);
@@ -82,20 +85,57 @@ test("only DevSpec refusing an update stops Activity, keeping its structured rea
 	assert.deepEqual(delivery.refusal, refusal, "kept unmodified (4e32d1a5)");
 	assert.equal(delivery.begin(Number.MAX_SAFE_INTEGER), false, "never resent after a refusal");
 	const notice = delivery.refusalNotice()!;
-	assert.match(notice, /trail delivery skipped/);
-	assert.match(notice, /activity_attempt_closed/);
-	assert.match(notice, /Activity for this work stops here/);
+	assert.match(notice, /^DevSpec remote: DevSpec did not store this work's latest Activity update, so Pi has stopped sending this work's steps\. DevSpec's reply: \{/);
+	assert.match(notice, /activity_attempt_closed/, "DevSpec's own reply follows, whole");
 	assert.doesNotMatch(notice, /dvsc_secret|Not replaying automatically/);
 	const malformed = new TrailDeliveryState();
 	malformed.begin(1);
 	malformed.refused("malformed");
-	assert.match(malformed.refusalNotice()!, /trail delivery malformed/);
-	const left = new TrailDeliveryState();
-	left.begin(1);
-	left.abandon();
-	assert.equal(left.stopped, true);
-	assert.equal(left.refusedByDevspec, false);
-	assert.equal(left.refusalNotice(), null, "a room this Pi left is not DevSpec's refusal");
+	assert.match(malformed.refusalNotice()!, /DevSpec's reply could not be read as a confirmation\.$/);
+	for (const reason of ["room_changed", "superseded"] as const) {
+		const left = new TrailDeliveryState();
+		left.begin(1);
+		left.abandon(reason);
+		assert.equal(left.stopped, true);
+		assert.equal(left.refusedByDevspec, false);
+		assert.equal(left.localStop, reason);
+		assert.equal(left.refusalNotice(), null, "Pi stopping itself is not DevSpec's refusal");
+	}
+});
+
+test("steps filed under other work are explained in plain words; the ids stay in the kept refusal", () => {
+	const refusal = { reason: "attempt_mismatch", attempt_id: "11111111-1111-4111-8111-111111111111", expected_attempt_id: "22222222-2222-4222-8222-222222222222" };
+	const delivery = new TrailDeliveryState();
+	delivery.begin(1);
+	delivery.refused("malformed", refusal);
+	const notice = delivery.refusalNotice()!;
+	assert.equal(notice, trailRefusalNotice(refusal));
+	assert.equal(notice, "DevSpec remote: DevSpec filed this work's latest Activity update under different work, so Pi has stopped sending this work's steps rather than mix them into that work's Activity.");
+	assert.doesNotMatch(notice, /attempt_mismatch|11111111|22222222|\{/);
+	assert.deepEqual(delivery.refusal, refusal);
+});
+
+test("a stored update that refused some step numbers keeps the list and what DevSpec said (DevSpecV2 #1743)", () => {
+	const note = "These step numbers already belong to different steps in this work, so these steps were not stored. Give every step in one piece of work its own number.";
+	const raw = envelope({ delivery: { status: "stored", message_id: "attempt" }, session_id: "session", connection_id: "connection",
+		attempt_id: "attempt", phase: "trail", diagnostics_only: false, steps_received: 3, steps_written: 1, steps_unchanged: 0,
+		step_conflicts: [7, 9], step_conflicts_note: note });
+	const receipt = parsePostSessionReceipt(raw, { ...expected, phase: "trail" });
+	assert.equal(receipt.status, "stored");
+	assert.deepEqual("stepConflicts" in receipt && receipt.stepConflicts, { seqs: [7, 9],
+		detail: { step_conflicts: [7, 9], step_conflicts_note: note, steps_received: 3, steps_written: 1, steps_unchanged: 0 } });
+	const clean = parsePostSessionReceipt(envelope({ delivery: { status: "stored", message_id: "attempt" }, session_id: "session", connection_id: "connection",
+		attempt_id: "attempt", phase: "trail", step_conflicts: [] }), { ...expected, phase: "trail" });
+	assert.equal("stepConflicts" in clean, false, "an empty list is no conflict");
+	const delivery = new TrailDeliveryState();
+	delivery.begin(1);
+	delivery.stored("stepConflicts" in receipt ? receipt.stepConflicts : undefined);
+	assert.equal(delivery.stopped, false, "Activity carries on: the refused steps are renumbered and sent again");
+	assert.deepEqual(delivery.stepConflicts.map((conflict) => conflict.seqs), [[7, 9]]);
+	const notice = trailStepConflictNotice(delivery.stepConflicts[0]!);
+	assert.match(notice, /^DevSpec remote: DevSpec already holds different steps under 2 of this work's step numbers, so Pi gave those steps new numbers and is sending them again\. DevSpec's reply: /);
+	assert.match(notice, /"step_conflicts":\[7,9\]/);
+	assert.ok(notice.includes(note));
 });
 
 test("a trail update meant for a known attempt is acknowledged only on that attempt", () => {
@@ -106,7 +146,6 @@ test("a trail update meant for a known attempt is acknowledged only on that atte
 	const other = parsePostSessionReceipt(receipt("command-attempt"), { ...trail, attemptId: "mine" });
 	assert.equal(other.status, "malformed");
 	assert.deepEqual("refusal" in other && other.refusal, { reason: "attempt_mismatch",
-		error: "DevSpec stored these steps on a different piece of work than the one Pi opened for this work.",
 		attempt_id: "command-attempt", expected_attempt_id: "mine" });
 	const legacy = envelope({ message_id: "row", session_id: "session", connection_id: "connection", phase: "trail" });
 	assert.equal(parsePostSessionReceipt(legacy, trail).status, "stored");

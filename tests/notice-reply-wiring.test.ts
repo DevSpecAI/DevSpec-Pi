@@ -7,8 +7,9 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 import { TrailPostFence } from "../extensions/core/question-receipt-lifecycle.ts";
+import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
 import { runSpeaks, wakeIsQuiet } from "../extensions/core/run-voice.ts";
 import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
 import { noticeReplyFinalText, noticeReplyTerminalMessage, postNoticeReply } from "../extensions/core/notice-reply.ts";
@@ -29,6 +30,9 @@ const voice = source.slice(source.indexOf("function segmentWake("), source.index
 const NOTICE = "17171717-1717-4171-8171-171717171717";
 const envelope = (details: unknown) => ({ content: [{ type: "text", text: JSON.stringify(details) }] });
 const assistant = (text: string, stopReason: string, tools = false) => ({ role: "assistant", stopReason, content: [{ type: "text", text }, ...(tools ? [{ type: "toolCall", name: "get_task" }] : [])] });
+
+/** The connection's source-less work, as the extension orders it (SourceLessAttemptGate). */
+const gate = new SourceLessAttemptGate();
 
 function harness(options: { refuse?: string; customRefusal?: Record<string, unknown>; customRaw?: Record<string, unknown>; tellPerson?: boolean; attached?: boolean } = {}) {
 	const hooks: Record<string, (event: any, ctx: any) => Promise<void> | void> = {};
@@ -56,6 +60,7 @@ function harness(options: { refuse?: string; customRefusal?: Record<string, unkn
 			other.push("postToSession"); return true;
 		},
 		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, runSpeaks, wakeIsQuiet,
+		sourceLessAttempts: gate, TRAIL_ATTEMPT_MISMATCH, trailStepConflictNotice,
 		nextTrailDelayMs: () => 0, keepInteractionContinuationAlive: async () => true, setTimeout,
 		callDevspec: async (_token: string, name: string, args: Record<string, unknown>, opts?: { beforeSend?: () => void }) => {
 			opts?.beforeSend?.();
@@ -85,7 +90,7 @@ test("a notice segment closes by posting its last message as the notice reply, a
 test("a notice run in a room sends its steps to its own attempt before its reply; outside a room it sends none (249a7090)", async () => {
 	for (const attached of [true, false]) {
 		const h = harness({ attached });
-		Object.assign(h.t, { workSubject: { kind: "server_notice", id: NOTICE }, workSubjectAttemptId: "notice-attempt" });
+		Object.assign(h.t, { workSubject: { kind: "server_notice", id: NOTICE }, workSubjectAttemptId: "notice-attempt", workGeneration: gate.open().generation });
 		(h.t.trail as TrailBuilder).toolStart("call-1", "get_task", { task_id: NOTICE });
 		(h.t.trail as TrailBuilder).toolEnd("call-1", "get_task", true, { content: [] });
 		await h.hooks.message_end({ message: assistant("Your duplicate is closed.", "stop") }, {});

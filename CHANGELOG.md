@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.12 - 2026-11-29
+
+Related rooms appear once in the room context index, with the session ID and optional match reason. No transcript is loaded.
+
 ## 0.15.11 - 2026-11-28
 
 - Pi sends Significant activity as structured steps, without making a second text copy. Spoken replies and error messages still arrive as before. Requires the DevSpec server update that accepts Activity without message text.

@@ -301,7 +301,7 @@ export class RoomStore {
 			if (capture("activity") || (activity && Date.parse(activity.as_of) > Date.parse(priorActivity?.value?.as_of ?? "1970-01-01T00:00:00Z"))) {
 				const index: StoredActivityIndex | null = activity ? {
 					version: 1, as_of: activity.as_of, truncated: activity.truncated,
-					entries: activity.entries.map(({ kind, id, relation }) => ({ kind, id, relation })),
+					entries: activity.entries, // parseActivityIndex has already projected these to references only.
 				} : null;
 				this.snapshot("activity", index, Boolean(activity && activity.status === "available"), now);
 			}

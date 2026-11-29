@@ -1055,7 +1055,17 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// `get_database_schema`'s description now says it shows each database's Live data
 		// setting. No other tool, required input or projection family changed. Benchmark
 		// before/after: initial surface 88,504 -> 88,927 estimated tokens; every check passes.
-		"015d4b14771de40ad27a98b4c5a625feaa6471d799514d497b164cdafb738f98",
+		// Rebaselined 2026-11-29 for item 959f01ed (v0.15.13 dependency lifecycle): regenerated
+		// against DevSpecV2 origin/staging 9161892ea, after pull requests 1724-1728 merged. Only
+		// `record_dependency_review`, `record_inventory_entry` and `revise_inventory_entry`
+		// changed: the review tool gains the structured runtime impact fields (`runtime_scope`,
+		// `affected_areas`, `potential_risks`, `post_deploy_checks`), carried and coupled-update
+		// fields, and the live post-deploy verdict fields; the inventory tools gain the held-back
+		// blocker fields (`blocker_kind`, `blocked_by_*`, `knock_on_label`, `rollback`). No required
+		// input moved, verb count (107 model / 12 pump / 1 never-model) and projection families
+		// unchanged. Benchmark before/after: initial surface 88,927 -> 91,272 estimated tokens;
+		// every check passes.
+		"081d62a496072a2023fcd39c2ed165fa8a6aaf0115b73e2a2edeb0b58b096a12",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });

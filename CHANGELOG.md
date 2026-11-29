@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.13 - 2026-11-29
+
+- Pi agents can review dependency updates again. The dependency review tool now offers what DevSpec asks for: whether the package runs in the live app or only at build time, which areas it touches, what could go wrong, and what to check once it is deployed. It also offers how to record the result of that live check. Held-back dependency updates can record what is blocking them.
+- Pi now shows DevSpec's rules for dependency updates to its model as their own section, as DevSpec serves them.
+
 ## 0.15.12 - 2026-11-29
 
 Related rooms appear once in the room context index, with the session ID and optional match reason. No transcript is loaded.

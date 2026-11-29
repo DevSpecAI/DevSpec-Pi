@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.16 - 2026-11-29
+
+- **Pi stops showing Working for five minutes after a notice, a check or an automation.** When Pi woke for one of these, it could open two records of the same piece of work in DevSpec and close only one, so the room kept showing Working until the other ran out. Each wake now opens exactly one, in a room or not, and the room shows Pi Idle as soon as it finishes.
+- **Background Activity always lands on the right work.** Pi's live Activity updates for a notice, check or automation now name the piece of work DevSpec opened for it, as its completion already did, so an update that arrives late can never be filed under newer work.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.15 - 2026-11-29
 
 - Pi agents can hold a dependency update back until a date. When an update needs only the right timing, such as not before 1 January, the inventory tools now accept a "not before" date condition instead of a task. DevSpec marks the update worth another look on that day, so it lands like any other update.

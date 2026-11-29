@@ -397,9 +397,11 @@ test("background work in a room sends its steps to its own attempt, naming no co
 	t.trail.toolStart("call-1", "get_task", { task_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" });
 	h.trailTick(); await t.trailPostFence.drain();
 	assert.equal(h.requests.length, 1);
-	for (const key of ["command_turn_id", "command_message_id", "command_turn_unbound", "local_turn", "attempt_id", "message"]) {
-		assert.equal(key in h.requests[0]!, false, `${key} is not sent: DevSpec has no field naming a background attempt`);
+	for (const key of ["command_turn_id", "command_message_id", "command_turn_unbound", "local_turn", "message"]) {
+		assert.equal(key in h.requests[0]!, false, `${key} is not sent`);
 	}
+	// The update names the work its pickup opened (76d0b6cf, DevSpec a79d06ab).
+	assert.equal(h.requests[0]!.attempt_id, "check-attempt");
 	assert.equal(t.trail.hasUnacknowledged, false);
 	// DevSpec filed the next update on another attempt: never treated as delivered, and Activity stops,
 	// said in plain words; the ids stay in the kept refusal.

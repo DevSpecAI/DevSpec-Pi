@@ -70,12 +70,18 @@ function textResult(data: unknown) {
 type TrailStep = { seq: number; kind: string; name: string; status: string };
 const stepsOf = (call: { args?: Record<string, unknown> }) => (call.args?.trail_events ?? []) as TrailStep[];
 
-/** A background run's Activity update: steps only, naming no command, landing on the run's own attempt. */
+/**
+ * A background run's Activity update: steps only, naming no command, and naming the
+ * attempt the run's own pickup opened, so DevSpec files it there or refuses it
+ * (76d0b6cf, DevSpec a79d06ab).
+ */
 function assertBackgroundActivity(call: { args?: Record<string, unknown> }, names: string[]): void {
 	assert.equal(call.args?.phase, "trail");
-	for (const key of ["command_turn_id", "command_message_id", "command_turn_unbound", "local_turn", "attempt_id", "message", "work_trail"]) {
+	for (const key of ["command_turn_id", "command_message_id", "command_turn_unbound", "local_turn", "message", "work_trail"]) {
 		assert.equal(key in (call.args ?? {}), false, `${key} is not sent`);
 	}
+	assert.equal(typeof call.args?.attempt_id, "string", "the update names its work");
+	assert.notEqual(call.args?.attempt_id, "", "the update names its work");
 	assert.deepEqual(stepsOf(call).map((step) => [step.name, step.status]), names.map((name) => [name, "ok"]));
 }
 
@@ -276,6 +282,8 @@ class ScriptedDevspec {
 	/** The attempt DevSpec resolves a trail with no command identity to: the newest one a work_subject pickup opened. */
 	private workSubjectAttemptId: string | null = null;
 	terminalPickupGate?: Promise<void>;
+	/** Holds every work_subject pickup's answer until it resolves (76d0b6cf). */
+	wakePickupGate?: Promise<void>;
 	private pollQueue: Array<Record<string, unknown>> = [];
 	private dispatchesById = new Map<string, unknown>();
 
@@ -375,6 +383,7 @@ class ScriptedDevspec {
 				}
 				if (name === "report_pickup") {
 					if ((args?.work_subject as { kind?: string })?.kind === "terminal") await this.terminalPickupGate;
+					if (args?.work_subject) await this.wakePickupGate;
 					if (this.failNonCommandPickup && args?.work_subject) {
 						return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "temporary pickup failure", retryable: true }) }] };
 					}
@@ -683,6 +692,61 @@ test("server_notice wake reports live working state, exact work_subject, diagnos
 	assert.equal(steadyIdlePoll.args?.busy, false);
 	assert.equal("work_subject" in (steadyIdlePoll.args ?? {}), false, "unchanged idle poll omits work_subject");
 	assert.deepEqual(pi.warnings, [], "diagnostics_only trail receipt triggers no warnings");
+});
+
+test("a wake in a room holds busy until its pickup answers, so the heartbeat and the pickup open one record, closed by its id (76d0b6cf)", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	let releasePickup!: () => void;
+	srv.wakePickupGate = new Promise<void>((resolve) => { releasePickup = resolve; });
+
+	const notice = {
+		version: 1 as const,
+		kind: "server_notice" as const,
+		notice_id: SERVER_NOTICE_ID,
+		topic: "coherence_finding",
+		notice_type: "pr_requirement_break",
+		summary: "PR #1708 violates requirement",
+		prompt: "Fix the requirement violation on the branch.",
+		contract_uri: "devspec://product/remote-ingress-contract" as const,
+		records: [],
+		allowed_outcomes: ["fixed_on_branch"],
+		allowed_tools: ["record_implementation"],
+		audience: "for_the_record" as const,
+	};
+	srv.enqueuePoll({
+		...canonicalPoll({ senderStyleNegotiated: true, wakeKind: "system_notice", systemNotices: [notice as never] }),
+		session_id: ROOM_SESSION,
+		attached_at: "2026-11-28T00:00:00.000Z",
+		speech_attachment_id: "att-1",
+	});
+	await until(() => pi.sentCustomMessages.length === 1, 2_000, "notice delivered");
+	const custom = pi.sentCustomMessages[0]!;
+	pi.setIdle(false);
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "custom", customType: custom.customType, content: custom.content, details: custom.details } });
+	await until(() => srv.callsOf("report_pickup").length === 1, 2_000, "the wake's pickup is sent");
+
+	// While the pickup is unanswered, nothing else that could open a record says busy.
+	const pickupAt = srv.calls.indexOf(srv.callsOf("report_pickup")[0]!);
+	const pollsBefore = srv.callsOf("poll_connection").length;
+	srv.wake();
+	await until(() => srv.callsOf("poll_connection").length > pollsBefore, 2_000, "a poll while the pickup is held");
+	const busyWhileHeld = srv.calls.slice(pickupAt).filter((c) => (c.name === "heartbeat_connection" || c.name === "poll_connection") && (c.args?.busy === true || c.args?.work_subject));
+	assert.deepEqual(busyWhileHeld, [], "no busy heartbeat or poll beside the pickup");
+
+	// The pickup answers: busy is reported at once, with the wake's subject.
+	releasePickup();
+	await until(() => srv.callsOf("heartbeat_connection").some((c) => c.args?.busy === true
+		&& (c.args?.work_subject as { id?: string } | undefined)?.id === SERVER_NOTICE_ID), 2_000, "busy reported after the pickup");
+
+	// One pickup for the wake, and the work closes by the identity it returned.
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	await until(() => srv.callsOf("report_complete").length === 1, 2_000, "the wake's work closes");
+	assert.equal(srv.callsOf("report_pickup").length, 1, "one record opened for the wake");
+	assert.equal(srv.callsOf("report_complete")[0]!.args?.attempt_id, "00000000-0000-4000-8000-000000000001");
+	assert.deepEqual(pi.warnings, []);
 });
 
 test("system_notice (unlinked_commit_item_review) reports exact system_notice work_subject and closes cleanly", async () => {

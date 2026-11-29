@@ -67,6 +67,18 @@ function textResult(data: unknown) {
 	return { content: [{ type: "text", text: JSON.stringify(data) }] };
 }
 
+type TrailStep = { seq: number; kind: string; name: string; status: string };
+const stepsOf = (call: { args?: Record<string, unknown> }) => (call.args?.trail_events ?? []) as TrailStep[];
+
+/** A background run's Activity update: steps only, naming no command, landing on the run's own attempt. */
+function assertBackgroundActivity(call: { args?: Record<string, unknown> }, names: string[]): void {
+	assert.equal(call.args?.phase, "trail");
+	for (const key of ["command_turn_id", "command_message_id", "command_turn_unbound", "local_turn", "attempt_id", "message", "work_trail"]) {
+		assert.equal(key in (call.args ?? {}), false, `${key} is not sent`);
+	}
+	assert.deepEqual(stepsOf(call).map((step) => [step.name, step.status]), names.map((name) => [name, "ok"]));
+}
+
 // ---- Pure contract tests --------------------------------------------------
 
 test("work_subject shapes match DevSpecV2 strict wire schema and 24-hour staleness rule", () => {
@@ -116,20 +128,26 @@ test("work_subject shapes match DevSpecV2 strict wire schema and 24-hour stalene
 	pending.clear();
 });
 
-test("ACTIVITY_PROGRESS_STALENESS_HOURS and WORK_SUBJECT_KINDS match DevSpecV2 server TS and SQL migration (requirement 3c5147a7)", async (t) => {
-	const serverWorkSubject = "packages/core/src/connections/work-subject.ts";
-	const serverMigration = "supabase/migrations/1772_agent_work_subject_and_24h_staleness_bound.sql";
-	const here = fileURLToPath(new URL(".", import.meta.url));
-	const explicit = process.env.DEVSPEC_V2_ROOT?.trim();
-	const serverRoot = explicit
-		? resolve(explicit)
-		: [resolve(here, "../../devspecv2"), resolve(here, "../../../devspecv2")].find(
-				(r) => existsSync(resolve(r, serverWorkSubject)) && existsSync(resolve(r, serverMigration)),
-			);
-	if (!serverRoot || !existsSync(resolve(serverRoot, serverWorkSubject)) || !existsSync(resolve(serverRoot, serverMigration))) {
-		if (explicit) assert.fail(`DEVSPEC_V2_ROOT (${serverRoot}) does not contain ${serverWorkSubject} and ${serverMigration}`);
-		t.skip("paired devspecv2 checkout with work-subject staleness contract unavailable; set DEVSPEC_V2_ROOT");
-		return;
+// The paired checkout is found before any test runs, so without one the paired test
+// is skipped up front. Skipping it from inside the test still ran beforeEach, whose
+// scripted server then kept the process alive after every test had finished.
+const SERVER_WORK_SUBJECT = "packages/core/src/connections/work-subject.ts";
+const SERVER_MIGRATION = "supabase/migrations/1772_agent_work_subject_and_24h_staleness_bound.sql";
+const EXPLICIT_SERVER_ROOT = process.env.DEVSPEC_V2_ROOT?.trim();
+const PAIRED_SERVER_ROOT = EXPLICIT_SERVER_ROOT
+	? resolve(EXPLICIT_SERVER_ROOT)
+	: [resolve(fileURLToPath(new URL(".", import.meta.url)), "../../devspecv2"), resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../devspecv2")].find(
+			(r) => existsSync(resolve(r, SERVER_WORK_SUBJECT)) && existsSync(resolve(r, SERVER_MIGRATION)),
+		);
+
+test("ACTIVITY_PROGRESS_STALENESS_HOURS and WORK_SUBJECT_KINDS match DevSpecV2 server TS and SQL migration (requirement 3c5147a7)", {
+	skip: PAIRED_SERVER_ROOT ? false : "paired devspecv2 checkout with work-subject staleness contract unavailable; set DEVSPEC_V2_ROOT",
+}, async () => {
+	const serverWorkSubject = SERVER_WORK_SUBJECT;
+	const serverMigration = SERVER_MIGRATION;
+	const serverRoot = PAIRED_SERVER_ROOT!;
+	if (!existsSync(resolve(serverRoot, serverWorkSubject)) || !existsSync(resolve(serverRoot, serverMigration))) {
+		assert.fail(`DEVSPEC_V2_ROOT (${serverRoot}) does not contain ${serverWorkSubject} and ${serverMigration}`);
 	}
 	const serverContract = (await import(pathToFileURL(resolve(serverRoot, serverWorkSubject)).href)) as {
 		ACTIVITY_PROGRESS_STALENESS_HOURS: number;
@@ -162,21 +180,17 @@ test("parsePostSessionReceipt accepts attempt-backed phase:'trail' receipts for 
 		work_trail_chars: 42,
 	});
 	const delivery = new TrailDeliveryState();
-	delivery.markDirty();
-	const snap1 = delivery.begin();
-	assert.notEqual(snap1, null);
+	assert.equal(delivery.begin(1), true);
 	const receipt1 = parsePostSessionReceipt(roomCommandTrail, { connectionId: CONNECTION, sessionId: ROOM_SESSION, phase: "trail" });
 	assert.deepEqual(receipt1, { status: "stored", messageId: attemptId, diagnosticsOnly: true });
-	delivery.finish(snap1!, receipt1.status === "stored");
+	delivery.stored();
 	assert.equal(delivery.blocked, false, "first ordinary room-command trail receipt must NOT freeze TrailDeliveryState");
 
 	// Second consecutive update stays unblocked and succeeds too.
-	delivery.markDirty();
-	const snap2 = delivery.begin();
-	assert.notEqual(snap2, null, "second update must be allowed after first attempt-backed receipt");
+	assert.equal(delivery.begin(2), true, "second update must be allowed after first attempt-backed receipt");
 	const receipt2 = parsePostSessionReceipt(roomCommandTrail, { connectionId: CONNECTION, sessionId: ROOM_SESSION, phase: "trail" });
 	assert.deepEqual(receipt2, { status: "stored", messageId: attemptId, diagnosticsOnly: true });
-	delivery.finish(snap2!, receipt2.status === "stored");
+	delivery.stored();
 	assert.equal(delivery.blocked, false);
 
 	const raw = textResult({
@@ -227,10 +241,8 @@ test("parsePostSessionReceipt accepts attempt-backed phase:'trail' receipts for 
 	const parsedRefusal = parsePostSessionReceipt(toolErr.raw, { connectionId: CONNECTION, sessionId: ROOM_SESSION, phase: "trail" });
 	assert.deepEqual(parsedRefusal, { status: "rejected", refusal: refusalPayload });
 	const refusedDelivery = new TrailDeliveryState();
-	refusedDelivery.markDirty();
-	const snap = refusedDelivery.begin();
-	assert.notEqual(snap, null);
-	refusedDelivery.finish(snap!, false, parsedRefusal.status === "rejected" ? parsedRefusal.refusal : undefined);
+	assert.equal(refusedDelivery.begin(1), true);
+	refusedDelivery.refused("rejected", parsedRefusal.status === "rejected" ? parsedRefusal.refusal : undefined);
 	assert.equal(refusedDelivery.blocked, true);
 	assert.deepEqual(refusedDelivery.refusal, refusalPayload);
 });
@@ -257,6 +269,10 @@ class ScriptedDevspec {
 	readonly calls: Call[] = [];
 	attachedSessionId: string | null = ROOM_SESSION;
 	failNonCommandPickup = false;
+	/** Activity updates still to drop in transit (the request is made, the answer never comes back). */
+	dropTrailPosts = 0;
+	/** The attempt DevSpec resolves a trail with no command identity to: the newest one a work_subject pickup opened. */
+	private workSubjectAttemptId: string | null = null;
 	terminalPickupGate?: Promise<void>;
 	private pollQueue: Array<Record<string, unknown>> = [];
 	private dispatchesById = new Map<string, unknown>();
@@ -362,6 +378,7 @@ class ScriptedDevspec {
 					}
 					attemptSeq += 1;
 					const attemptId = `00000000-0000-4000-8000-${String(attemptSeq).padStart(12, "0")}`;
+					if (args?.work_subject) this.workSubjectAttemptId = attemptId;
 					if (args?.local_activity_version === 1) {
 						return textResult({
 							connection_id: args.connection_id,
@@ -389,18 +406,16 @@ class ScriptedDevspec {
 					});
 				}
 				if (name === "post_session_message") {
+					if (!this.attachedSessionId) {
+						// DevSpec posts only into the room a connection is attached to.
+						return { isError: true, content: [{ type: "text", text: "Missing required parameter: connection_id or session_id." }] };
+					}
+					if (args?.phase === "trail" && this.dropTrailPosts > 0) {
+						this.dropTrailPosts -= 1;
+						throw new Error("socket hang up");
+					}
 					if (args?.phase === "trail" && !args?.command_turn_id && !args?.command_turn_unbound) {
-						const attemptId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-						if (!this.attachedSessionId) {
-							return textResult({
-								message_id: AUTOMATION_RUN_ID,
-								session_id: null,
-								connection_id: args.connection_id,
-								phase: "trail",
-								run_id: AUTOMATION_RUN_ID,
-								delivery: { status: "stored", message_id: AUTOMATION_RUN_ID },
-							});
-						}
+						const attemptId = this.workSubjectAttemptId ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 						return textResult({
 							delivery: { status: "stored", message_id: attemptId },
 							session_id: this.attachedSessionId,
@@ -628,9 +643,14 @@ test("server_notice wake reports live working state, exact work_subject, diagnos
 	await pi.run("agent_settled", {});
 	await until(() => srv.callsOf("report_complete").length === 1, 2_000, "source-less report_complete");
 
-	// Verify ZERO post_session_message calls (for-the-record notice stays quiet with no Technical details trail).
+	// A for-the-record notice stays out of the conversation: no chat bubble, no text.
+	// Its steps still go to the room's Activity, on the attempt its own pickup opened,
+	// before that attempt closes (item 249a7090).
 	const posts = srv.callsOf("post_session_message");
-	assert.equal(posts.length, 0, "for-the-record server_notice posts zero chat bubbles and zero Technical details trails");
+	assert.equal(posts.filter((c) => c.args?.phase !== "trail").length, 0, "for-the-record server_notice posts zero chat bubbles");
+	assert.equal(posts.length, 1, "one Activity update carries both steps");
+	assertBackgroundActivity(posts[0]!, ["read", "bash"]);
+	assert.ok(srv.calls.indexOf(posts[0]!) < srv.calls.indexOf(srv.callsOf("report_complete")[0]!), "steps land before the attempt closes");
 
 	assert.deepEqual(pi.stripProject(srv.callsOf("report_complete")[0]!.args), {
 		connection_id: CONNECTION,
@@ -759,8 +779,12 @@ test("check_job wake reports check_job work_subject, streams granular trail with
 		attempt_id: "00000000-0000-4000-8000-000000000001",
 	});
 
+	// Chat-silent, but its steps reach the room's Activity on its own attempt, without
+	// the tools that take and rule the check (item 249a7090).
 	const posts = srv.callsOf("post_session_message");
-	assert.equal(posts.length, 0, "check_job posts zero chat bubbles and zero Technical details trails");
+	assert.equal(posts.filter((c) => c.args?.phase !== "trail").length, 0, "check_job posts zero chat bubbles");
+	assert.equal(posts.length, 1);
+	assertBackgroundActivity(posts[0]!, ["read"]);
 	assert.deepEqual(pi.warnings, []);
 });
 
@@ -817,7 +841,8 @@ test("automation_run wake reports automation_run work_subject, streams trail, an
 		attempt_id: "00000000-0000-4000-8000-000000000001",
 	});
 	const trailPosts = srv.callsOf("post_session_message");
-	assert.equal(trailPosts.length, 0, "automation_run posts zero phase:trail Technical details");
+	assert.equal(trailPosts.length, 0, "outside a room an automation run sends no Activity: there is nowhere to show it");
+	assert.deepEqual(pi.warnings, []);
 });
 
 test("a terminal without a room keeps its exact attempt until the second non-waking shell job ends", async () => {
@@ -1335,4 +1360,108 @@ test("ordinary foreground room command sends zero model thinking or raw work_tra
 		"Significant activity domain event must still arrive",
 	);
 	assert.ok(srv.callsOf("heartbeat_connection").some((c) => c.args?.busy === true), "Working state must still be reported");
+});
+
+// ---- Activity: each step once, unique numbers, retried delivery (item 249a7090) ----
+
+/** Deliver one check job wake in the room and run it through the real hooks, ruling with a read. */
+async function runCheckJob(pi: Awaited<ReturnType<typeof loadRemote>>, jobId: string, delivered: number, toolCallId: string): Promise<void> {
+	const checkEnvelope = {
+		id: jobId,
+		kind: "check_job",
+		check_job_id: jobId,
+		check_kind: "conflict_decisions",
+		record: { type: "task", id: "9b2d6c1e-1111-4222-8333-444455556666", title: "Verify check" },
+		entries: 1,
+		yours: false,
+		offered_at: "2026-11-29T02:00:00.000Z",
+		delivery_connection_id: CONNECTION,
+	};
+	srv.rememberDispatch(jobId, checkEnvelope);
+	srv.enqueuePoll({
+		connection_id: CONNECTION, session_id: ROOM_SESSION, attached_at: "2026-11-28T00:00:00.000Z", speech_attachment_id: "att-1",
+		changed: false, dispatches: [checkEnvelope], dispatch_cursor: `disp-${jobId}`, cursor_v2: null,
+		system_notice_version: 3, system_notice_cursor: null, system_notices: [],
+	});
+	await until(() => pi.sentUserMessages.length === delivered, 2_000, "check job delivered");
+	const wakeMsg = pi.sentUserMessages[delivered - 1]!;
+	pi.setIdle(false);
+	await pi.run("before_agent_start", { prompt: wakeMsg });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: wakeMsg } });
+	await until(() => srv.callsOf("report_pickup").length === delivered, 2_000, "check_job report_pickup");
+	await pi.run("tool_execution_start", { toolCallId, toolName: "read", args: { path: "docs/spec.md" } });
+	await pi.run("tool_execution_end", { toolCallId, toolName: "read", result: { content: [] }, isError: false });
+	await pi.run("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Ruled the entry." }] } });
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	await until(() => srv.callsOf("report_complete").length === delivered, 6_000, "check_job report_complete");
+}
+
+test("an Activity update lost in transit is resent with the same steps and lands before the work closes, with no warning", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	srv.dropTrailPosts = 1;
+	await runCheckJob(pi, CHECK_JOB_ID, 1, "lost-1");
+	const updates = srv.callsOf("post_session_message");
+	assert.equal(updates.length, 2, "the dropped update and its resend");
+	assert.deepEqual(stepsOf(updates[1]!), stepsOf(updates[0]!), "the same steps again: never acknowledged, so still owed");
+	assertBackgroundActivity(updates[1]!, ["read"]);
+	assert.ok(srv.calls.indexOf(updates[1]!) < srv.calls.indexOf(srv.callsOf("report_complete")[0]!), "landed before the attempt closed");
+	assert.deepEqual(pi.warnings, [], "a blip is retried, never reported as a failure or a replay hazard");
+});
+
+test("steps from successive pieces of work on one connection keep distinct, increasing numbers", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	await runCheckJob(pi, CHECK_JOB_ID, 1, "first-1");
+	await runCheckJob(pi, "4f1d2e3c-2222-4333-8444-555566667777", 2, "second-1");
+	const seqs = srv.callsOf("post_session_message").flatMap(stepsOf).map((step) => step.seq);
+	assert.equal(seqs.length, 2);
+	assert.ok(seqs[1]! > seqs[0]!, `the second job's step is numbered after the first's: ${seqs}`);
+});
+
+test("during a long room command each live update carries only new or changed steps, and the spoken answer carries none", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	srv.enqueuePoll({
+		...canonicalPoll({ senderStyleNegotiated: true }),
+		session_id: ROOM_SESSION,
+		attached_at: "2026-11-28T00:00:00.000Z",
+		speech_attachment_id: "att-1",
+	});
+	await until(() => pi.sentUserMessages.length === 1, 2_000, "room command delivered");
+	const cmdMsg = pi.sentUserMessages[0]!;
+	pi.setIdle(false);
+	await pi.run("before_agent_start", { prompt: cmdMsg });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: cmdMsg } });
+	const trailPosts = () => srv.callsOf("post_session_message").filter((c) => c.args?.phase === "trail");
+	await pi.run("tool_execution_start", { toolCallId: "long-1", toolName: "bash", args: { command: "npm test" } });
+	await pi.run("tool_execution_start", { toolCallId: "long-2", toolName: "read", args: { path: "src/app.ts" } });
+	await until(() => trailPosts().length === 1, 3_000, "first live update");
+	await pi.run("tool_execution_end", { toolCallId: "long-2", toolName: "read", result: { content: [] }, isError: false });
+	await pi.run("tool_execution_start", { toolCallId: "long-3", toolName: "edit", args: { path: "src/app.ts" } });
+	await until(() => trailPosts().length === 2, 4_000, "second live update");
+	await pi.run("tool_execution_end", { toolCallId: "long-1", toolName: "bash", result: { content: [] }, isError: false });
+	await pi.run("tool_execution_end", { toolCallId: "long-3", toolName: "edit", result: { content: [] }, isError: false });
+	await pi.run("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Tests pass and the edit is in." }] } });
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	await until(() => srv.callsOf("post_session_message").some((c) => String(c.args?.message ?? "").includes("Tests pass")), 3_000, "spoken answer");
+	await until(() => trailPosts().length === 3, 3_000, "closing update");
+	const answer = srv.callsOf("post_session_message").find((c) => c.args?.phase === "answer" && c.args?.complete_turn === true)!;
+	assert.ok(answer, "the answer closes the command");
+	assert.ok(srv.calls.indexOf(trailPosts()[2]!) < srv.calls.indexOf(answer), "the last steps land before the answer closes the command's work");
+	const [first, second, closing] = trailPosts().map(stepsOf);
+	const name = (steps: TrailStep[]) => steps.map((step) => [step.name, step.status]);
+	assert.deepEqual(name(first!), [["bash", "running"], ["read", "running"]]);
+	assert.deepEqual(name(second!), [["read", "ok"], ["edit", "running"]], "the still-running bash is not resent");
+	assert.deepEqual(name(closing!), [["bash", "ok"], ["edit", "ok"]], "only what changed since");
+	const all = [...first!, ...second!, ...closing!];
+	assert.deepEqual(new Set(all.map((step) => step.seq)).size, 3, "three steps, each keeping its number");
+	for (const post of srv.callsOf("post_session_message").filter((c) => c.args?.phase !== "trail")) {
+		assert.equal("trail_events" in (post.args ?? {}), false, "no step list rides speech or the answer");
+	}
+	assert.deepEqual(pi.warnings, []);
 });

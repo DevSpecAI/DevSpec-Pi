@@ -22,7 +22,7 @@ function completed(name: string, result: unknown, ok = true) {
 	assert.equal(event?.kind, "domain");
 	if (event?.kind !== "domain") throw new Error("Expected domain event");
 	assert.ok(!JSON.stringify(trail.events()).includes(PRIVATE));
-	assert.ok(!trail.render().includes(PRIVATE));
+	assert.ok(!JSON.stringify(trail.unacknowledged()).includes(PRIVATE));
 	return event;
 }
 

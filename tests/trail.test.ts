@@ -29,7 +29,7 @@ test("summarizeResult never copies raw output text", () => {
 	assert.equal(summarizeResult("get_personal_instructions", res), undefined);
 });
 
-test("extractAssistantParts separates text and thinking", () => {
+test("extractAssistantParts reads the text and never the model's thinking", () => {
 	const msg = {
 		role: "assistant",
 		content: [
@@ -40,7 +40,6 @@ test("extractAssistantParts separates text and thinking", () => {
 	};
 	assert.deepEqual(extractAssistantParts(msg), {
 		text: "hello world",
-		thinking: "hmm",
 		hasToolCalls: false,
 		stopReason: null,
 		errorMessage: null,
@@ -58,7 +57,6 @@ test("extractAssistantParts flags toolCall blocks and stopReason", () => {
 	};
 	assert.deepEqual(extractAssistantParts(msg), {
 		text: "looking",
-		thinking: "",
 		hasToolCalls: true,
 		stopReason: "toolUse",
 		errorMessage: null,
@@ -74,7 +72,6 @@ test("extractAssistantParts surfaces a terminal provider error (item e99d158b)",
 	};
 	assert.deepEqual(extractAssistantParts(msg), {
 		text: "",
-		thinking: "",
 		hasToolCalls: false,
 		stopReason: "error",
 		errorMessage: "402 {\"error\":{\"message\":\"Insufficient balance\"}}",
@@ -88,93 +85,84 @@ test("extractText handles string and block content", () => {
 	assert.equal(extractText({ content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }), "a\nb");
 });
 
-test("TrailBuilder drops model thinking (decision 0c496777) and renders text and tools with statuses", () => {
+test("TrailBuilder keeps tool steps with their statuses, and nothing else", () => {
 	const t = new TrailBuilder();
 	assert.ok(t.isEmpty());
-	t.setThinking("let me think");
-	assert.ok(t.isEmpty(), "thinking alone must never populate trail entries");
-	assert.deepEqual(t.events(), []);
-	assert.equal(t.render(), "");
-	t.setText("working on it");
+	assert.equal(t.unacknowledged(), null);
 	t.toolStart("tool-1", "bash", { command: "npm test" });
 	t.toolEnd("tool-1", "bash", true, { content: [{ type: "text", text: "12 passing" }] });
 	t.toolStart("tool-2", "read", { path: "a.ts" }); // left open
-	const out = t.render();
-	assert.ok(!out.includes("let me think"), "thinking must never be rendered");
-	assert.ok(!out.includes("💭"), "thinking glyph must never be rendered");
-	assert.match(out, /working on it/);
-	assert.match(out, /✔ `bash` — `npm test`/);
-	assert.ok(!out.includes("12 passing"));
-	assert.match(out, /… `read` — `a\.ts`/);
+	const events = t.events();
+	assert.deepEqual(events.map((event) => [event.kind, "name" in event ? event.name : "", "status" in event ? event.status : ""]), [
+		["tool", "bash", "ok"],
+		["tool", "read", "running"],
+	]);
+	assert.ok(!JSON.stringify(events).includes("12 passing"));
 	assert.ok(!t.isEmpty());
 });
 
-test("TrailBuilder truncates very long trails from the head", () => {
-	const t = new TrailBuilder();
-	t.setText("x".repeat(20_000));
-	const out = t.render();
-	// MAX_TRAIL_CHARS (12k) + the trim marker head.
-	assert.ok(out.length <= 12_100);
-	assert.ok(out.startsWith("…"));
+test("step numbers keep increasing across builders, so a later segment never reuses an earlier one's (249a7090)", async () => {
+	// One piece of work, three segments: a reply split at speech, then a completion wake.
+	const first = new TrailBuilder();
+	first.toolStart("a-1", "bash", { command: "npm test" });
+	first.toolStart("a-2", "read", { path: "a.ts" });
+	const second = new TrailBuilder();
+	second.toolStart("b-1", "bash", { command: "npm run lint" });
+	// A /reload loads the module again; the counter lives on the process, so it keeps counting.
+	const reloaded = await import(`../extensions/core/trail.ts?reload=${Date.now()}`) as typeof import("../extensions/core/trail.ts");
+	const third = new reloaded.TrailBuilder();
+	third.toolStart("c-1", "edit", { path: "a.ts" });
+	const seqs = [...first.events(), ...second.events(), ...third.events()].map((event) => event.seq);
+	assert.equal(new Set(seqs).size, 4, `distinct: ${seqs}`);
+	assert.deepEqual([...seqs].sort((a, b) => a - b), seqs, `in the order the steps started: ${seqs}`);
+	assert.ok(seqs.every((seq) => Number.isInteger(seq) && seq > 0 && seq <= 2_147_483_647), "DevSpec's bounded integer step number");
 });
 
-test("TrailBuilder never emits thinking events across repeated snapshots (decision 0c496777)", () => {
-	const t = new TrailBuilder();
-	t.setThinking("the plan is");
-	t.setThinking("the plan is to refactor the pump");
-	t.setThinking("x".repeat(801));
-	assert.deepEqual(t.events(), []);
-	assert.equal(t.render(), "");
-	assert.equal(t.render(undefined, false), "");
+test("each update carries only the steps new or changed since DevSpec last acknowledged them (249a7090)", () => {
+	let next = 100;
+	const t = new TrailBuilder(() => next++);
+	t.toolStart("tool-1", "bash", { command: "npm test" });
+	t.toolStart("tool-2", "read", { path: "a.ts" });
+	const first = t.unacknowledged()!;
+	assert.deepEqual(first.events.map((event) => event.seq), [100, 101]);
+	t.acknowledge(first);
+	assert.equal(t.hasUnacknowledged, false);
+	assert.equal(t.unacknowledged(), null, "nothing new: nothing to send");
+
+	t.toolEnd("tool-1", "bash", true, { content: [] });
+	t.toolStart("tool-3", "edit", { path: "b.ts" });
+	const second = t.unacknowledged()!;
+	assert.deepEqual(second.events.map((event) => [event.seq, "status" in event ? event.status : ""]), [[100, "ok"], [102, "running"]],
+		"the finished step and the new one; the unchanged open read is not resent");
+
+	// The update is lost in transit: never acknowledged, so the same steps go again, with what changed since.
+	t.toolEnd("tool-3", "edit", true, { content: [] });
+	const resend = t.unacknowledged()!;
+	assert.deepEqual(resend.events.map((event) => [event.seq, "status" in event ? event.status : ""]), [[100, "ok"], [102, "ok"]]);
+
+	// A step that changes while its update is in flight stays owed after the acknowledgement.
+	t.toolEnd("tool-2", "read", true, { content: [] });
+	const inFlight = t.unacknowledged()!;
+	t.toolStart("tool-4", "bash", { command: "npm run lint" });
+	t.acknowledge(inFlight);
+	assert.deepEqual(t.unacknowledged()!.events.map((event) => event.seq), [103]);
+	// Acknowledging an older update never un-delivers a newer version.
+	t.acknowledge(first);
+	assert.deepEqual(t.unacknowledged()!.events.map((event) => event.seq), [103]);
 });
 
-test("TrailBuilder accumulates EVERY round of a run in order (cc9e8c43) without thinking", () => {
-	// pi fires turn_start per LLM round, each round its own assistant message.
-	// beginAssistantMessage (wired to message_start AND message_end) opens fresh
-	// entries per round, so a long tool-looping run keeps its whole history.
-	const t = new TrailBuilder();
-	// Round 1
-	t.setThinking("first I search");
-	t.setText("looking into it");
-	t.toolStart("tool-1", "bash", { command: "rg foo" });
-	t.toolEnd("tool-1", "bash", true, { content: [{ type: "text", text: "3 hits" }] });
-	t.beginAssistantMessage(); // message_end / next message_start
-	// Round 2
-	t.setThinking("now I edit");
-	t.toolStart("tool-2", "edit", { path: "a.ts" });
-	t.toolEnd("tool-2", "edit", true, { content: [{ type: "text", text: "ok" }] });
-	t.beginAssistantMessage();
-	// Round 3 — the answer
-	t.setText("done — here is what changed");
-
-	const out = t.render();
-	assert.ok(!out.includes("first I search") && !out.includes("now I edit"), "thinking must never appear");
-	const iText1 = out.indexOf("looking into it");
-	const iBash = out.indexOf("✔ `bash`");
-	const iEdit = out.indexOf("✔ `edit`");
-	const iFinal = out.indexOf("done — here is what changed");
-	assert.ok(iText1 !== -1 && iBash !== -1 && iEdit !== -1 && iFinal !== -1, `all rounds present:\n${out}`);
-	assert.ok(iText1 < iBash && iBash < iEdit && iEdit < iFinal, `chronological order:\n${out}`);
-});
-
-test("without a round boundary, text snapshots still replace in place (no duplication)", () => {
-	// Defensive: if neither message_start nor message_end fires (an unforeseen
-	// mode), behaviour degrades to the old last-round-wins — never duplicated
-	// content.
-	const t = new TrailBuilder();
-	t.setText("round one");
-	t.setText("round two");
-	const out = t.render();
-	assert.ok(!out.includes("round one"));
-	assert.ok(out.includes("round two"));
-});
-
-test("the final render honours the larger cap (9b7455df + cc9e8c43)", () => {
-	const t = new TrailBuilder();
-	t.setText("x".repeat(20_000));
-	const out = t.render(48_000);
-	assert.ok(!out.startsWith("…"), "20k fits under the final cap — no head trim");
-	assert.equal(out.length, 20_000);
+test("a progress update that changes nothing a step shows is not a change to resend", () => {
+	const t = new TrailBuilder(() => 1);
+	t.toolStart("bash-1", "bash", { command: "npm test" });
+	t.toolStart("wait-1", "subagent_wait", {});
+	t.acknowledge(t.unacknowledged()!);
+	t.toolUpdate("bash-1", { content: [{ type: "text", text: "partial output" }] });
+	assert.equal(t.hasUnacknowledged, false, "streamed tool output is not a step change");
+	const fleet = { children: [{ key: "child-1", agent: "worker", status: "running" as const }], totalActive: 1, omitted: 0, observedAt: 1, summary: "1 child agent active" };
+	assert.equal(t.applySubagentFleet("wait-1", fleet), true);
+	t.acknowledge(t.unacknowledged()!);
+	assert.equal(t.applySubagentFleet("wait-1", { ...fleet, observedAt: 2 }), false, "the same fleet again is no change");
+	assert.equal(t.hasUnacknowledged, false);
 });
 
 test("tool trails fail closed around private args and exact result bodies", () => {
@@ -193,7 +181,7 @@ test("tool trails fail closed around private args and exact result bodies", () =
 	t.toolStart("private-4", "get_database_schema", {});
 	t.toolEnd("private-4", "get_database_schema", true, { content: [{ type: "text", text: `schema body ${secret}` }] });
 
-	const serialized = `${t.render()}\n${JSON.stringify(t.events())}`;
+	const serialized = JSON.stringify([t.events(), t.unacknowledged()]);
 	assert.ok(!serialized.includes(secret), serialized);
 	assert.ok(!serialized.includes("personal instructions"), serialized);
 	assert.ok(!serialized.includes("schema body"), serialized);
@@ -282,9 +270,9 @@ test("common tool projections retain safe operations without credential values",
 	t.toolStart("common-5", "supabase_execute_sql", { query: `select * from public.users where password = '${secret}'` });
 	t.toolEnd("common-5", "supabase_execute_sql", true, { content: [{ type: "text", text: secret }] });
 
-	const rendered = t.render();
 	const events = JSON.stringify(t.events());
-	for (const output of [rendered, events]) {
+	const update = JSON.stringify(t.unacknowledged());
+	for (const output of [events, update]) {
 		assert.ok(!output.includes(secret), output);
 		assert.match(output, /npm test/);
 		assert.match(output, /src\/safe-file\.ts/);
@@ -336,9 +324,8 @@ test("domain events keep identity and safe outcome but discard private bodies", 
 		details: { recorded: true, evidence: secret },
 	});
 
-	const rendered = t.render();
 	const events = t.events();
-	const serialized = `${rendered}\n${JSON.stringify(events)}`;
+	const serialized = JSON.stringify([events, t.unacknowledged()]);
 	assert.ok(!serialized.includes(secret), serialized);
 	assert.ok(!serialized.includes("project_agent_rules"), serialized);
 	assert.match(serialized, /Safe trail item/);
@@ -371,7 +358,7 @@ test("manage_plan trail keeps safe revision mechanics and discards plan bodies",
 			},
 		},
 	});
-	const serialized = `${t.render()}\n${JSON.stringify(t.events())}`;
+	const serialized = JSON.stringify([t.events(), t.unacknowledged()]);
 	assert.match(serialized, /action=advance/);
 	assert.match(serialized, /plan_id=12121212-1212-4121-8121-121212121212/);
 	assert.match(serialized, /expected_revision=7/);
@@ -401,7 +388,7 @@ test("manage_poll trail keeps safe revision mechanics and discards poll bodies",
 			},
 		},
 	});
-	const serialized = `${t.render()}\n${JSON.stringify(t.events())}`;
+	const serialized = JSON.stringify([t.events(), t.unacknowledged()]);
 	assert.match(serialized, /action=create/);
 	assert.match(serialized, /poll_id=32323232-3232-4323-8323-323232323232/);
 	assert.match(serialized, /expected_revision=3/);
@@ -424,7 +411,7 @@ test("manage_directed_question trail keeps mechanics and discards prompt/options
 		content: [{ type: "text", text: secret }],
 		details: { question: { status: "cancelled", revision: 3, prompt: secret } },
 	});
-	const serialized = `${t.render()}\n${JSON.stringify(t.events())}`;
+	const serialized = JSON.stringify([t.events(), t.unacknowledged()]);
 	assert.match(serialized, /action=cancel/);
 	assert.match(serialized, /question_id=21212121-2121-4121-8121-212121212121/);
 	assert.match(serialized, /expected_revision=2/);
@@ -496,12 +483,10 @@ test("realistic domain wrappers preserve safe lifecycle outcomes and markdown-sa
 		},
 	});
 
-	const rendered = t.render();
 	const events = t.events();
-	const serialized = `${rendered}\n${JSON.stringify(events)}`;
+	const serialized = JSON.stringify([events, t.unacknowledged()]);
 	assert.ok(!serialized.includes(secret), serialized);
 	assert.ok(!serialized.includes("password-reset"), serialized);
-	assert.ok(!rendered.includes("`trail`"), rendered);
 	assert.match(serialized, /unsafe trail title link/);
 	assert.match(serialized, /Reset https request/);
 	assert.match(serialized, /lifecycle=staged/);
@@ -546,7 +531,7 @@ test("a queued write is not reported in the trail as one that landed (689d44cb)"
 	assert.deepEqual(actions, ["proposed", "proposed", "recorded"]);
 });
 
-test("TrailBuilder.events emits stable seqs and classifies domain tools", () => {
+test("TrailBuilder.events emits increasing seqs and classifies domain tools", () => {
 	assert.deepEqual(classifyDomainTool("create_task"), {
 		domain: "task",
 		action: "created",
@@ -561,7 +546,6 @@ test("TrailBuilder.events emits stable seqs and classifies domain tools", () => 
 	assert.equal(classifyDomainTool("bash"), null);
 
 	const t = new TrailBuilder();
-	t.setThinking("plan");
 	t.toolStart("tool-1", "create_task", { title: "Trail UI" });
 	t.toolEnd("tool-1", "create_task", true, {
 		content: [{ type: "text", text: JSON.stringify({ id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", title: "Trail UI" }) }],
@@ -570,7 +554,7 @@ test("TrailBuilder.events emits stable seqs and classifies domain tools", () => 
 	const events = t.events();
 	assert.equal(events.some((ev) => ev.kind === "thinking"), false);
 	assert.equal(events[0]?.kind, "domain");
-	assert.equal(events[0]?.seq, 1);
+	assert.ok(events[1]!.seq > events[0]!.seq);
 	if (events[0]?.kind === "domain") {
 		assert.equal(events[0].domain, "task");
 		assert.equal(events[0].status, "ok");
@@ -655,8 +639,6 @@ test("live fleet snapshots enrich an open subagent wait and never leave terminal
 
 test("structured Activity excludes assistant speech and captures nested subagents", () => {
 	const t = new TrailBuilder();
-	t.setText("I understand — I’ll inspect the activity contract first.");
-	t.setThinking("**Inspecting the activity contract**");
 	t.toolStart("sub-1", "subagent", { workflowScript: "review two lanes" });
 	const secret = "SUBAGENT_PRIVATE_SENTINEL_74bc";
 	t.toolUpdate("sub-1", {
@@ -672,8 +654,6 @@ test("structured Activity excludes assistant speech and captures nested subagent
 	assert.ok(!JSON.stringify(events).includes(secret));
 	assert.equal(events.some((event) => event.kind === "text"), false);
 	assert.equal(events.some((event) => event.kind === "thinking"), false);
-	assert.doesNotMatch(t.render(undefined, false), /I understand/);
-	assert.doesNotMatch(t.render(undefined, false), /Inspecting the activity contract/);
 	assert.equal(events[0]?.kind, "subagent");
 	if (events[0]?.kind === "subagent") {
 		assert.equal(events[0].children.length, 2);

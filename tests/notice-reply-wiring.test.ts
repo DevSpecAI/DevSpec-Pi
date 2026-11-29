@@ -7,7 +7,10 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { TrailPostFence } from "../extensions/core/question-receipt-lifecycle.ts";
+import { runSpeaks, wakeIsQuiet } from "../extensions/core/run-voice.ts";
+import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
 import { noticeReplyFinalText, noticeReplyTerminalMessage, postNoticeReply } from "../extensions/core/notice-reply.ts";
 import { remoteRunActivityPolicy } from "../extensions/core/system-notice.ts";
 import { UsageRefusalReport } from "../extensions/core/usage-refusal.ts";
@@ -20,17 +23,21 @@ const source = readFileSync(new URL("../extensions/devspec-remote.ts", import.me
 const speech = source.slice(source.indexOf("const assistantSpeechQueue ="), source.indexOf("// Per-turn telemetry"));
 const endHook = source.slice(source.indexOf('\tpi.on("message_end"'), source.indexOf('\tpi.on("tool_execution_start"'));
 const segment = source.slice(source.indexOf("async function postSegmentAnswer("), source.indexOf("/**\n * Settle the run"));
+// The Activity writer that closes a segment's steps, and what decides who woke it.
+const tick = source.slice(source.indexOf("function trailTick()"), source.indexOf("/**\n * Explicitly close this connection"));
+const voice = source.slice(source.indexOf("function segmentWake("), source.indexOf("function isCommandTurnUnbound("));
 const NOTICE = "17171717-1717-4171-8171-171717171717";
 const envelope = (details: unknown) => ({ content: [{ type: "text", text: JSON.stringify(details) }] });
 const assistant = (text: string, stopReason: string, tools = false) => ({ role: "assistant", stopReason, content: [{ type: "text", text }, ...(tools ? [{ type: "toolCall", name: "get_task" }] : [])] });
 
-function harness(options: { refuse?: string; customRefusal?: Record<string, unknown>; customRaw?: Record<string, unknown>; tellPerson?: boolean } = {}) {
+function harness(options: { refuse?: string; customRefusal?: Record<string, unknown>; customRaw?: Record<string, unknown>; tellPerson?: boolean; attached?: boolean } = {}) {
 	const hooks: Record<string, (event: any, ctx: any) => Promise<void> | void> = {};
 	const requests: Array<{ name: string; args: Record<string, unknown> }> = [];
 	const other: string[] = [], warnings: string[] = [], posts: Promise<void>[] = [];
-	const bond = { connectionId: "11111111-1111-4111-8111-111111111111", sessionId: "room", connectionCapability: "cap" };
+	const bond = { connectionId: "11111111-1111-4111-8111-111111111111", sessionId: options.attached === false ? undefined : "room", connectionCapability: "cap" };
+	const activity: Array<Record<string, unknown>> = [];
 	const t: Record<string, unknown> = { revision: 1, tracker: new TurnTracker(), trail: new TrailBuilder(), receiptBatch: { noteAssistantText() {}, suppressEmptyFallback() { return false; } },
-		trailDelivery: new TrailDeliveryState(), completionNeutral: true, canPost: () => true, speechManaged: true,
+		trailDelivery: new TrailDeliveryState(), trailPostFence: new TrailPostFence(), completionNeutral: true, canPost: () => true, speechManaged: true,
 		tellPerson: options.tellPerson === true,
 		noticeReply: { connectionId: bond.connectionId, noticeIds: [NOTICE], forTheRecordIds: [], roomPromised: true, finalText: null } };
 	class DevspecToolError extends Error {}
@@ -42,9 +49,14 @@ function harness(options: { refuse?: string; customRefusal?: Record<string, unkn
 		noteProgressEvent() {}, debug() {}, telemetry: { addMessageUsage() {} }, usageRefusal: new UsageRefusalReport(), safeHasUI: () => true,
 		notify: (_ctx: unknown, warning: string) => warnings.push(warning), noteOwnRoomMessage: (id: string) => other.push(`own:${id}`),
 		trackTerminalPost: (post: Promise<void>) => posts.push(post), splitTurnAtBoundary() { other.push("split"); },
-		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal", FINAL_TRAIL_CHARS: 100000,
+		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal",
 		planSettle() { other.push("planSettle"); return { kind: "none" }; }, isCommandTurnUnbound: () => true, interactionIdentity: () => undefined,
-		postToSession: async () => { other.push("postToSession"); return true; },
+		postToSession: async (_message: unknown, opts: Record<string, unknown>) => {
+			if (opts.phase === "trail") { activity.push(opts); other.push("activity"); opts.onReceipt?.("stored"); return true; }
+			other.push("postToSession"); return true;
+		},
+		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, runSpeaks, wakeIsQuiet,
+		nextTrailDelayMs: () => 0, keepInteractionContinuationAlive: async () => true, setTimeout,
 		callDevspec: async (_token: string, name: string, args: Record<string, unknown>, opts?: { beforeSend?: () => void }) => {
 			opts?.beforeSend?.();
 			requests.push({ name, args });
@@ -55,8 +67,8 @@ function harness(options: { refuse?: string; customRefusal?: Record<string, unkn
 		},
 		pi: { on: (name: string, fn: typeof hooks[string]) => hooks[name] = fn, appendEntry: () => other.push("journal") },
 	};
-	const api = runInNewContext(stripTypeScriptTypes(`${speech}\n${segment}\n${endHook}\n({ postSegmentAnswer })`), sandbox) as { postSegmentAnswer: (t: unknown, stats: null, why: string, complete?: boolean) => Promise<boolean> };
-	return { hooks, t, api, requests, other, warnings, drain: () => Promise.all(posts) };
+	const api = runInNewContext(stripTypeScriptTypes(`${voice}\n${speech}\n${tick}\n${segment}\n${endHook}\n({ postSegmentAnswer })`), sandbox) as { postSegmentAnswer: (t: unknown, stats: null, why: string, complete?: boolean) => Promise<boolean> };
+	return { hooks, t, api, requests, activity, other, warnings, drain: () => Promise.all(posts) };
 }
 
 test("a notice segment closes by posting its last message as the notice reply, and nothing else", async () => {
@@ -68,6 +80,30 @@ test("a notice segment closes by posting its last message as the notice reply, a
 	assert.deepEqual(h.requests, [{ name: "post_session_message", args: { agent_name: "Pi", connection_id: "11111111-1111-4111-8111-111111111111", message: "Your duplicate is closed.", system_notice_ids: [NOTICE] } }]);
 	assert.deepEqual(h.other, ["own:row"], "no speech, trail, prompt mirror or split");
 	assert.deepEqual(h.warnings, []);
+});
+
+test("a notice run in a room sends its steps to its own attempt before its reply; outside a room it sends none (249a7090)", async () => {
+	for (const attached of [true, false]) {
+		const h = harness({ attached });
+		Object.assign(h.t, { workSubject: { kind: "server_notice", id: NOTICE }, workSubjectAttemptId: "notice-attempt" });
+		(h.t.trail as TrailBuilder).toolStart("call-1", "get_task", { task_id: NOTICE });
+		(h.t.trail as TrailBuilder).toolEnd("call-1", "get_task", true, { content: [] });
+		await h.hooks.message_end({ message: assistant("Your duplicate is closed.", "stop") }, {});
+		await h.drain();
+		assert.equal(await h.api.postSegmentAnswer(h.t, null, "run_end", true), false, "it completes no turn");
+		if (!attached) {
+			assert.deepEqual(h.activity, [], "nowhere to show it, so nothing is sent");
+			continue;
+		}
+		assert.deepEqual(h.other, ["activity", "own:row"], "the steps first, then the notice reply");
+		assert.equal(h.activity.length, 1);
+		const update = h.activity[0]!;
+		assert.equal(update.expectedAttemptId, "notice-attempt");
+		for (const key of ["commandTurnId", "commandMessageId", "commandTurnUnbound", "localTurn", "interaction"]) assert.equal(update[key], undefined, key);
+		assert.deepEqual((update.trailEvents as Array<{ name: string; status: string }>).map((event) => [event.name, event.status]), [["get_task", "ok"]]);
+		assert.equal(h.requests.length, 1, "the notice reply itself carries no steps");
+		assert.equal("trail_events" in h.requests[0]!.args, false);
+	}
 });
 
 test("a notice segment that ends on a tool call or an abort posts nothing", async () => {

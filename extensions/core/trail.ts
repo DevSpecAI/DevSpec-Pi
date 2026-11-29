@@ -1,10 +1,13 @@
 /**
- * DevSpec Pi — turn trail builder (pure, unit-tested).
+ * DevSpec Pi — Activity steps for one segment of work (pure, unit-tested).
  *
- * Renders the cumulative, terminal-style work trail for a turn from pi's
- * streaming events. Posted by the extension as phase:'trail' — fully
- * mechanical, zero tokens. The server grows ONE live bubble per turn and
- * preserves it as the collapsed "Show work" under the final answer.
+ * Built from pi's tool events and sent mechanically as `phase: "trail"`
+ * updates (zero tokens). Each step carries a number (`seq`) that DevSpec keys
+ * it by within the piece of work, replacing a step when the same number
+ * arrives again, and keeping every step an update leaves out. So an update
+ * carries only the steps that are new or have changed since the last update
+ * DevSpec acknowledged (DevSpec item 249a7090): the final answer carries none.
+ * No model thinking, assistant speech or text rendering is kept or sent.
  */
 
 import {
@@ -24,24 +27,41 @@ import type { SubagentFleetSnapshot } from "./subagent-fleet.ts";
 import { keptOutOfWorkTrail } from "./run-voice.ts";
 
 /**
- * Render cap for one trail snapshot. The server folds sliding-window snapshots
- * on a 24-char tail anchor (item 95db8479), so a head-trimmed window merges
- * cleanly — UNLESS a single inter-post burst exceeds the whole window (the
- * anchor scrolls out and one overlap region appends). 12k makes that burst
- * rare while keeping each post cheap to carry.
+ * Step numbers come from one counter for the whole Pi process, so they are
+ * unique and keep increasing across every segment of the same piece of work: a
+ * reply split at a spoken message, a completion wake continuing parked work, and
+ * the next command on the same connection all keep counting up. Restarting at 1
+ * per segment let a later segment overwrite an earlier one's steps, because
+ * DevSpec replaces a step that arrives again under the same number. The counter
+ * sits on the process global object (decision cfe12ea7), so a /reload of this
+ * extension cannot restart it either. Gaps are harmless: DevSpec only orders by it.
  */
-const MAX_TRAIL_CHARS = 12_000;
+const TRAIL_SEQ_KEY = Symbol.for("devspec.pi.trail-seq.v1");
 
-/** Cap for the FINAL render that rides the answer post (item 9b7455df). The
- *  server REPLACES the folded accumulation with it, so capping at the live
- *  12k would discard earlier rounds the fold had preserved — the trail is
- *  run-scoped now (cc9e8c43) and a long run accumulates many rounds. */
-export const FINAL_TRAIL_CHARS = 48_000;
+export function nextTrailSeq(): number {
+	const root = globalThis as typeof globalThis & { [TRAIL_SEQ_KEY]?: { last: number } };
+	const store = root[TRAIL_SEQ_KEY] ??= { last: 0 };
+	store.last += 1;
+	return store.last;
+}
 
-type TrailEntry =
-	| { kind: "thinking"; text: string; seq: number; occurredAt: string }
-	| { kind: "text"; text: string; seq: number }
-	| { kind: "tool"; line: ToolLine; seq: number };
+/**
+ * The steps one update carries, with the version of each it carries, so that
+ * acknowledging the update marks exactly those versions as delivered. A step
+ * that changed again while the update was in flight stays owed.
+ */
+export interface TrailUpdate {
+	readonly events: TrailEvent[];
+	readonly versions: ReadonlyArray<readonly [seq: number, version: number]>;
+}
+
+/** One step: a tool call, a DevSpec write, or a subagent fleet. */
+interface TrailEntry {
+	seq: number;
+	/** Bumped on every change; compared with the version DevSpec last acknowledged. */
+	version: number;
+	line: ToolLine;
+}
 
 interface ToolLine {
 	toolCallId: string;
@@ -175,12 +195,12 @@ function subagentChildren(value: unknown): SubagentTrailChild[] {
 	});
 }
 
-/** Extract text, thinking, tool-call presence, stopReason and any provider
- * errorMessage from an assistant message. A terminally failed provider call
- * lands as stopReason "error" + errorMessage (item e99d158b) — never speech. */
+/** Extract text, tool-call presence, stopReason and any provider errorMessage
+ * from an assistant message. Model thinking is never read (decision 0c496777).
+ * A terminally failed provider call lands as stopReason "error" + errorMessage
+ * (item e99d158b) — never speech. */
 export function extractAssistantParts(message: unknown): {
 	text: string;
-	thinking: string;
 	hasToolCalls: boolean;
 	stopReason: string | null;
 	errorMessage: string | null;
@@ -188,16 +208,14 @@ export function extractAssistantParts(message: unknown): {
 	const m = message as { content?: unknown; stopReason?: unknown; errorMessage?: unknown } | null;
 	const blocks = Array.isArray(m?.content) ? (m.content as Array<Record<string, unknown>>) : [];
 	let text = "";
-	let thinking = "";
 	let hasToolCalls = false;
 	for (const b of blocks) {
 		if (b?.type === "text" && typeof b.text === "string") text += b.text;
-		if (b?.type === "thinking" && typeof b.thinking === "string") thinking += b.thinking;
 		if (b?.type === "toolCall") hasToolCalls = true;
 	}
 	const stopReason = typeof m?.stopReason === "string" ? m.stopReason : null;
 	const errorMessage = typeof m?.errorMessage === "string" ? m.errorMessage : null;
-	return { text, thinking, hasToolCalls, stopReason, errorMessage };
+	return { text, hasToolCalls, stopReason, errorMessage };
 }
 
 /** Extract plain text from any message (user prompts included). */
@@ -212,51 +230,24 @@ export function extractText(message: unknown): string {
 }
 
 /**
- * Run-scoped, CHRONOLOGICAL trail (item cc9e8c43). pi fires turn_start per
- * LLM round, and each round is its own assistant message — so thinking/text
- * accumulate as ordered entries, one pair per round, interleaved with the
- * tool lines they produced. Within a round, message_update deltas are
- * cumulative snapshots: they replace the round's OPEN entry in place, which
- * keeps every render a strict prefix of the next (9b7455df).
+ * One segment's steps, in the order they started, each with its own number
+ * (`nextTrailSeq`) and a version bumped whenever it changes. `unacknowledged()`
+ * is what the next update carries; `acknowledge()` records what DevSpec stored.
  */
 export class TrailBuilder {
 	private entries: TrailEntry[] = [];
-	/** Indices of the in-flight round's thinking/text entries (-1 = none yet). */
-	private curThinking = -1;
-	private curText = -1;
-	private nextSeq = 1;
+	private version = 0;
+	/** The version of each step DevSpec has acknowledged, by step number. */
+	private readonly acknowledged = new Map<number, number>();
 
-	/**
-	 * A new assistant message begins (message_start) — or the current one is
-	 * final (message_end, after its content is applied). Either way the next
-	 * delta belongs to a NEW round: reset the open entries so they append
-	 * instead of replacing the previous round's. Wiring BOTH events means one
-	 * of them firing is sufficient; neither firing degrades to the old
-	 * replace-in-place behaviour (last round only), never a crash.
-	 */
-	beginAssistantMessage(): void {
-		this.curThinking = -1;
-		this.curText = -1;
+	private readonly allocateSeq: () => number;
+
+	constructor(allocateSeq: () => number = nextTrailSeq) {
+		this.allocateSeq = allocateSeq;
 	}
 
-	/**
-	 * Technical details / raw reasoning is retired for connected coding agents
-	 * (decision 0c496777, item 2145bd84): never record or transmit model thinking
-	 * to the server or database.
-	 */
-	setThinking(_thinking: string): void {
-		// Deliberately ignored: only structured Significant activity (`tool`, `domain`,
-		// `subagent`) is retained for Activity.
-	}
-
-	setText(text: string): void {
-		const t = text.trim();
-		if (!t) return;
-		if (this.curText >= 0) {
-			(this.entries[this.curText] as { kind: "text"; text: string; seq: number }).text = t;
-		} else {
-			this.curText = this.entries.push({ kind: "text", text: t, seq: this.nextSeq++ }) - 1;
-		}
+	private changed(entry: TrailEntry): void {
+		entry.version = ++this.version;
 	}
 
 	/** False when the call is DevSpec's own follow-up and so never enters a trail (da5cfae5). */
@@ -264,8 +255,8 @@ export class TrailBuilder {
 		if (keptOutOfWorkTrail(name)) return false;
 		const startedAt = Date.now();
 		this.entries.push({
-			kind: "tool",
-			seq: this.nextSeq++,
+			seq: this.allocateSeq(),
+			version: ++this.version,
 			line: {
 				toolCallId,
 				name,
@@ -282,15 +273,17 @@ export class TrailBuilder {
 	toolUpdate(toolCallId: string, partialResult: unknown): void {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const e = this.entries[i];
-			if (e.kind === "tool" && e.line.toolCallId === toolCallId) {
+			if (e.line.toolCallId === toolCallId) {
 				if (e.line.name === "subagent" || e.line.name === "subagent_wait") {
 					const children = subagentChildren(partialResult);
 					// subagent_wait currently streams human-readable status with an
 					// empty details projection. Do not erase the independently sourced
-					// public fleet snapshot on every textual progress update.
-					if (children.length > 0) {
+					// public fleet snapshot on every textual progress update. A progress
+					// update that changes nothing the step shows is not a change.
+					if (children.length > 0 && (!sameChildren(e.line.subagentChildren, children) || e.line.subagentSummary !== undefined)) {
 						e.line.subagentChildren = children;
 						e.line.subagentSummary = undefined;
+						this.changed(e);
 					}
 				}
 				return;
@@ -302,10 +295,12 @@ export class TrailBuilder {
 	applySubagentFleet(toolCallId: string, snapshot: SubagentFleetSnapshot): boolean {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const e = this.entries[i];
-			if (e.kind !== "tool" || e.line.toolCallId !== toolCallId) continue;
+			if (e.line.toolCallId !== toolCallId) continue;
 			if (!e.line.open || e.line.name !== "subagent_wait") return false;
+			if (sameChildren(e.line.subagentChildren, snapshot.children) && e.line.subagentSummary === snapshot.summary) return false;
 			e.line.subagentChildren = snapshot.children;
 			e.line.subagentSummary = snapshot.summary;
+			this.changed(e);
 			return true;
 		}
 		return false;
@@ -314,7 +309,6 @@ export class TrailBuilder {
 	toolEnd(toolCallId: string, name: string, ok: boolean, result?: unknown): void {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const e = this.entries[i];
-			if (e.kind !== "tool") continue;
 			if (e.line.open && (e.line.toolCallId === toolCallId || e.line.name === name)) {
 				const completedAt = Date.now();
 				e.line.open = false;
@@ -342,6 +336,7 @@ export class TrailBuilder {
 				}
 				e.line.durationMs = Math.max(0, completedAt - e.line.startedAt);
 				e.line.completedAtIso = new Date(completedAt).toISOString();
+				this.changed(e);
 				return;
 			}
 		}
@@ -351,112 +346,98 @@ export class TrailBuilder {
 		return this.entries.length === 0;
 	}
 
-	/** Typed events for the structured activity record. Assistant speech is deliberately excluded. */
+	/** Every step of the segment, in order. Assistant speech and thinking are never steps. */
 	events(): TrailEvent[] {
-		const out: TrailEvent[] = [];
-		for (const e of this.entries) {
-			if (e.kind === "thinking") {
-				const flat = e.text.replace(/\n/g, " ");
-				out.push({
-					seq: e.seq,
-					kind: "thinking",
-					text: flat.length > 4_000 ? `${flat.slice(0, 4_000)}…` : flat,
-					occurredAt: e.occurredAt,
-				});
-			} else if (e.kind === "text") {
-				// Text is speech: progress/final messages belong only in the transcript.
-				continue;
-			} else {
-				const status = e.line.open ? "running" : e.line.ok ? "ok" : "error";
-				const timing = {
-					occurredAt: e.line.startedAtIso,
-					...(e.line.completedAtIso ? { completedAt: e.line.completedAtIso } : {}),
-				};
-				if (e.line.name === "subagent" || e.line.name === "subagent_wait") {
-					const children = e.line.subagentChildren ?? [];
-					const running = children.filter((child) => child.status === "running").length;
-					const ev: SubagentTrailEvent = {
-						seq: e.seq,
-						kind: "subagent",
-						name: e.line.name,
-						status,
-						children,
-						...timing,
-						...(e.line.subagentSummary
-							? { summary: e.line.subagentSummary }
-							: children.length > 0
-								? { summary: running > 0 ? `${running} of ${children.length} agents active` : `${children.length} agents` }
-								: {}),
-						...(e.line.durationMs != null ? { durationMs: e.line.durationMs } : {}),
-					};
-					out.push(ev);
-					continue;
-				}
-				const domain = classifyDomainTool(e.line.name);
-				if (domain) {
-					const ident = e.line.identity;
-					const ev: DomainTrailEvent = {
-						seq: e.seq,
-						kind: "domain",
-						correlationId: e.line.toolCallId,
-						domain: domain.domain,
-						action: domainAction(domain, e.line.writeOutcome),
-						name: e.line.name,
-						status,
-						...timing,
-					};
-					if (ident.title) ev.title = ident.title;
-					if (ident.id) ev.id = ident.id;
-					if (!e.line.open && e.line.resultSummary) ev.result = e.line.resultSummary;
-					if (e.line.durationMs != null) ev.durationMs = e.line.durationMs;
-					out.push(ev);
-				} else {
-					const ev: ToolTrailEvent = {
-						seq: e.seq,
-						kind: "tool",
-						correlationId: e.line.toolCallId,
-						name: e.line.name,
-						status,
-						...timing,
-					};
-					if (e.line.argsSummary) ev.args = e.line.argsSummary;
-					if (!e.line.open && e.line.resultSummary) ev.result = e.line.resultSummary;
-					if (e.line.durationMs != null) ev.durationMs = e.line.durationMs;
-					out.push(ev);
-				}
-			}
-		}
-		return out;
+		return this.entries.map(projectEntry);
 	}
 
-	render(maxChars: number = MAX_TRAIL_CHARS, includeSpeech = true): string {
-		const parts: string[] = [];
-		for (const e of this.entries) {
-			if (e.kind === "thinking") {
-				// Prefix-stable by construction (item 9b7455df): no emphasis markers —
-				// a closing '*' retracts on every thinking delta, which breaks the
-				// cumulative-prefix merge server-side and duplicated the whole block.
-				// The cap keeps the FIRST 800 chars with the ellipsis trailing, so a
-				// growing trace is always a strict prefix of its next snapshot.
-				const flat = e.text.replace(/\n/g, " ");
-				const t = flat.length > 800 ? `${flat.slice(0, 800)}…` : flat;
-				parts.push(`> 💭 ${t}`);
-			} else if (e.kind === "text") {
-				if (includeSpeech) parts.push(e.text);
-			} else {
-				const t = e.line;
-				const status = t.open ? "…" : t.ok ? "✔" : "✖";
-				const safeIdentity = t.identity.title ?? t.identity.id;
-				const summary = t.argsSummary ?? safeIdentity;
-				const args = summary ? ` — \`${summary}\`` : "";
-				const res = !t.open && t.resultSummary ? ` → ${t.resultSummary}` : "";
-				parts.push(`${status} \`${t.name}\`${args}${res}`);
-			}
-		}
-		let out = parts.join("\n\n");
-		if (out.length > maxChars) {
-			out = `…\n\n${out.slice(-maxChars)}`;
-		}
-		return out;
+	/** True while a step is new or has changed since DevSpec last acknowledged it. */
+	get hasUnacknowledged(): boolean {
+		return this.entries.some((e) => e.version > (this.acknowledged.get(e.seq) ?? 0));
 	}
+
+	/** How many steps the next update would carry. */
+	get unacknowledgedCount(): number {
+		return this.entries.filter((e) => e.version > (this.acknowledged.get(e.seq) ?? 0)).length;
+	}
+
+	/**
+	 * The next update: only the steps that are new or have changed since the last
+	 * update DevSpec acknowledged, in order. A step whose update was never
+	 * acknowledged (a timeout, a lost response) is still here. Null when nothing is owed.
+	 */
+	unacknowledged(): TrailUpdate | null {
+		const owed = this.entries.filter((e) => e.version > (this.acknowledged.get(e.seq) ?? 0));
+		if (owed.length === 0) return null;
+		return { events: owed.map(projectEntry), versions: owed.map((e) => [e.seq, e.version] as const) };
+	}
+
+	/** DevSpec stored this update: the versions it carried are delivered. */
+	acknowledge(update: TrailUpdate): void {
+		for (const [seq, version] of update.versions) {
+			if (version > (this.acknowledged.get(seq) ?? 0)) this.acknowledged.set(seq, version);
+		}
+	}
+}
+
+function sameChildren(a: SubagentTrailChild[] | undefined, b: SubagentTrailChild[]): boolean {
+	return JSON.stringify(a ?? []) === JSON.stringify(b);
+}
+
+function projectEntry(e: TrailEntry): TrailEvent {
+	const status = e.line.open ? "running" : e.line.ok ? "ok" : "error";
+	const timing = {
+		occurredAt: e.line.startedAtIso,
+		...(e.line.completedAtIso ? { completedAt: e.line.completedAtIso } : {}),
+	};
+	if (e.line.name === "subagent" || e.line.name === "subagent_wait") {
+		const children = e.line.subagentChildren ?? [];
+		const running = children.filter((child) => child.status === "running").length;
+		const ev: SubagentTrailEvent = {
+			seq: e.seq,
+			kind: "subagent",
+			name: e.line.name,
+			status,
+			children,
+			...timing,
+			...(e.line.subagentSummary
+				? { summary: e.line.subagentSummary }
+				: children.length > 0
+					? { summary: running > 0 ? `${running} of ${children.length} agents active` : `${children.length} agents` }
+					: {}),
+			...(e.line.durationMs != null ? { durationMs: e.line.durationMs } : {}),
+		};
+		return ev;
+	}
+	const domain = classifyDomainTool(e.line.name);
+	if (domain) {
+		const ident = e.line.identity;
+		const ev: DomainTrailEvent = {
+			seq: e.seq,
+			kind: "domain",
+			correlationId: e.line.toolCallId,
+			domain: domain.domain,
+			action: domainAction(domain, e.line.writeOutcome),
+			name: e.line.name,
+			status,
+			...timing,
+		};
+		if (ident.title) ev.title = ident.title;
+		if (ident.id) ev.id = ident.id;
+		if (!e.line.open && e.line.resultSummary) ev.result = e.line.resultSummary;
+		if (e.line.durationMs != null) ev.durationMs = e.line.durationMs;
+		return ev;
+	}
+	const ev: ToolTrailEvent = {
+		seq: e.seq,
+		kind: "tool",
+		correlationId: e.line.toolCallId,
+		name: e.line.name,
+		status,
+		...timing,
+	};
+	if (e.line.argsSummary) ev.args = e.line.argsSummary;
+	if (!e.line.open && e.line.resultSummary) ev.result = e.line.resultSummary;
+	if (e.line.durationMs != null) ev.durationMs = e.line.durationMs;
+	return ev;
 }

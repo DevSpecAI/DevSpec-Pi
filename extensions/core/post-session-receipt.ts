@@ -18,6 +18,12 @@ export interface ExpectedPostReceipt {
 	turnKind?: string;
 	/** Source-aware delivery must not accept a different row's legacy receipt. */
 	assistantSourceId?: string;
+	/**
+	 * The exact attempt a trail update is meant for, when Pi knows it (the attempt
+	 * report_pickup opened for a notice, check job or automation). A receipt naming
+	 * another attempt stored the steps on different work, and is not acknowledged.
+	 */
+	attemptId?: string;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -69,8 +75,18 @@ export function parsePostSessionReceipt(raw: unknown, expected: ExpectedPostRece
 	if (expected.phase === "trail" && typeof data.attempt_id === "string" && data.attempt_id.trim()) {
 		if (!receipt || (receipt.status !== "stored" && receipt.status !== "idempotently_stored") ||
 			receipt.message_id !== data.attempt_id) return { status: "malformed" };
+		if (expected.attemptId !== undefined && data.attempt_id !== expected.attemptId) {
+			return { status: "malformed", refusal: {
+				reason: "attempt_mismatch",
+				error: "DevSpec stored these steps on a different piece of work than the one Pi opened for this work.",
+				attempt_id: data.attempt_id,
+				expected_attempt_id: expected.attemptId,
+			} };
+		}
 		return { status: receipt.status, messageId: data.attempt_id, diagnosticsOnly: true };
 	}
+	// A trail update meant for a known attempt must be confirmed on that attempt.
+	if (expected.phase === "trail" && expected.attemptId !== undefined) return { status: "malformed" };
 	if (typeof data.message_id !== "string" || !data.message_id.trim()) return { status: "malformed" };
 	if (expected.assistantSourceId !== undefined &&
 		(data.assistant_source_id !== expected.assistantSourceId || !receipt)) return { status: "malformed" };
@@ -109,14 +125,63 @@ export function formatPostSessionRefusal(
 	return `DevSpec remote: ${label} delivery ${status} — ${JSON.stringify(redactRefusalCredentials(refusal))}`;
 }
 
-/** A cumulative snapshot stays dirty until acknowledged. Failure stops automatic
- * replay for this segment: stale authority and ambiguous response loss are not retry permission. */
+/**
+ * First wait before an Activity update that failed in transit (a timeout, a
+ * dropped connection, a lost response) is sent again. Two seconds is the
+ * next-but-one of the 1-second update tick: a single blip is retried almost at
+ * once, and a person watching the room sees the step within a few seconds.
+ */
+export const TRAIL_RETRY_FIRST_MS = 2_000;
+
+/**
+ * Longest wait between resends while Activity updates keep failing in transit.
+ * Ten seconds is the slowest gap between ordinary updates (`nextTrailDelayMs`),
+ * so a Pi whose updates are failing never writes to DevSpec more often than a
+ * healthy one does (no retry storm while DevSpec is down or redeploying), and it
+ * catches up within one ordinary gap once DevSpec answers again. There is no cap
+ * on the number of resends while the work runs: its steps are still owed, and a
+ * resend can never duplicate one, because DevSpec replaces a step that arrives
+ * again under the same number.
+ */
+export const TRAIL_RETRY_MAX_MS = 10_000;
+
+/** 2 s, 4 s, 8 s, then 10 s for as long as the failures continue. */
+export function trailRetryDelayMs(consecutiveFailures: number): number {
+	const failures = Number.isFinite(consecutiveFailures) ? Math.max(1, Math.floor(consecutiveFailures)) : 1;
+	// 2 ** 3 × 2 s already exceeds the cap; bounding the exponent keeps it finite.
+	return Math.min(TRAIL_RETRY_MAX_MS, TRAIL_RETRY_FIRST_MS * 2 ** Math.min(failures - 1, 3));
+}
+
+/**
+ * Sends Activity gets before the post that closes its piece of work (the answer,
+ * the error, or the completion report), which would otherwise close the work
+ * ahead of its own steps: the first send and two resends, after 2 s and 4 s
+ * (`trailRetryDelayMs`). Enough to ride out a dropped connection or a short
+ * redeploy, while the answer, which waits on this, is held back by at most
+ * about 6 s of waiting plus the requests themselves (each bounded by
+ * TURN_LIFECYCLE_REQUEST_TIMEOUT_MS). Steps still undelivered after that are
+ * reported in the terminal with their count, never dropped silently.
+ */
+export const TRAIL_CLOSING_ATTEMPTS = 3;
+
+export type TrailStopStatus = "skipped" | "rejected" | "malformed";
+
+/**
+ * The delivery state of one segment's Activity updates (DevSpec item 249a7090).
+ * Which steps are owed lives in the TrailBuilder; this decides when the next
+ * update may go:
+ * - one update in flight at a time;
+ * - a failure in transit (a timeout, a connection error, a lost response) is
+ *   retried after `trailRetryDelayMs`, with the same steps and any new ones;
+ * - only DevSpec refusing an update (an answer that it was not stored) stops
+ *   Activity for this piece of work, and its structured refusal is kept whole
+ *   for the terminal notice (requirement 4e32d1a5).
+ */
 export class TrailDeliveryState {
-	private revision = 0;
-	private acknowledged = 0;
-	private pending: number | null = null;
-	private failed = false;
-	private lastRefusal: PostSessionRefusal | undefined = undefined;
+	private inFlight = false;
+	private failures = 0;
+	private retryAt = 0;
+	private stop: { status: TrailStopStatus | "stale"; refusal?: PostSessionRefusal } | null = null;
 
 	static formatRefusal(
 		refusal: PostSessionRefusal,
@@ -126,27 +191,69 @@ export class TrailDeliveryState {
 		return formatPostSessionRefusal(refusal, label, status);
 	}
 
-	markDirty(): void { this.revision += 1; }
-	get dirty(): boolean { return this.revision !== this.acknowledged; }
-	get blocked(): boolean { return this.failed || this.pending !== null; }
-	get refusal(): PostSessionRefusal | undefined { return this.lastRefusal; }
-	refusalNotice(status: "skipped" | "rejected" | "malformed" | "refused" = "refused"): string | null {
-		return this.lastRefusal ? formatPostSessionRefusal(this.lastRefusal, "trail", status) : null;
+	/** An update is in flight, or Activity for this work has stopped. */
+	get blocked(): boolean { return this.inFlight || this.stop !== null; }
+	/** Activity for this work has stopped: DevSpec refused it, or the room it belongs to is gone. */
+	get stopped(): boolean { return this.stop !== null; }
+	/** DevSpec itself refused an update (not a local stop). */
+	get refusedByDevspec(): boolean { return this.stop !== null && this.stop.status !== "stale"; }
+	get refusal(): PostSessionRefusal | undefined { return this.stop?.refusal; }
+	get consecutiveFailures(): number { return this.failures; }
+
+	/** Whether an update may start now: none in flight, not stopped, and any resend due. */
+	canSend(now: number): boolean {
+		return !this.inFlight && this.stop === null && now >= this.retryAt;
 	}
-	begin(): number | null {
-		if (!this.dirty || this.blocked) return null;
-		this.pending = this.revision;
-		return this.pending;
+
+	/** Milliseconds until a resend is due (0 when one may go now). */
+	waitMs(now: number): number {
+		return Math.max(0, this.retryAt - now);
 	}
-	finish(snapshot: number, stored: boolean, refusal?: PostSessionRefusal): void {
-		if (this.pending !== snapshot) return;
-		this.pending = null;
-		if (stored) {
-			this.acknowledged = snapshot;
-			this.lastRefusal = undefined;
-		} else {
-			this.failed = true;
-			if (refusal) this.lastRefusal = refusal;
-		}
+
+	begin(now: number): boolean {
+		if (!this.canSend(now)) return false;
+		this.inFlight = true;
+		return true;
+	}
+
+	/** DevSpec stored the update. */
+	stored(): void {
+		this.inFlight = false;
+		this.failures = 0;
+		this.retryAt = 0;
+	}
+
+	/** The update failed in transit: resend after the next backoff step. Returns the wait. */
+	failedInTransit(now: number): number {
+		this.inFlight = false;
+		this.failures += 1;
+		const wait = trailRetryDelayMs(this.failures);
+		this.retryAt = now + wait;
+		return wait;
+	}
+
+	/** The closing sends start their own backoff count (TRAIL_CLOSING_ATTEMPTS). */
+	restartBackoff(): void {
+		this.failures = 0;
+		this.retryAt = 0;
+	}
+
+	/** DevSpec answered and did not store the update: Activity for this work stops. */
+	refused(status: TrailStopStatus, refusal?: PostSessionRefusal): void {
+		this.inFlight = false;
+		this.stop = { status, ...(refusal ? { refusal } : {}) };
+	}
+
+	/** This segment's connection or room changed: its steps have nowhere to go. */
+	abandon(): void {
+		this.inFlight = false;
+		this.stop ??= { status: "stale" };
+	}
+
+	/** The terminal notice for a refusal, with DevSpec's structured reason whole. */
+	refusalNotice(): string | null {
+		if (!this.stop || this.stop.status === "stale") return null;
+		const refusal = this.stop.refusal ?? { error: "DevSpec's reply did not confirm the steps were stored." };
+		return `${formatPostSessionRefusal(refusal, "trail", this.stop.status)}. Activity for this work stops here.`;
 	}
 }

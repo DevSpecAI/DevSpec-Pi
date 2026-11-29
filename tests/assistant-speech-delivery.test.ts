@@ -7,7 +7,8 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
 import { formatSenderStyleRepair, REMOTE_INGRESS_CONTEXT_CUSTOM_TYPE, senderStyleRepairNeeded } from "../extensions/core/remote-payload.ts";
 import { runSpeaks, wakeIsQuiet } from "../extensions/core/run-voice.ts";
 import { UsageRefusalReport } from "../extensions/core/usage-refusal.ts";
@@ -17,6 +18,8 @@ const speech = source.slice(source.indexOf("const assistantSpeechQueue ="), sour
 const contextHook = source.slice(source.indexOf('\tpi.on("context"'), source.indexOf('\tpi.on("turn_start"'));
 const endHook = source.slice(source.indexOf('\tpi.on("message_end"'), source.indexOf('\tpi.on("tool_execution_start"'));
 const segment = source.slice(source.indexOf("async function postSegmentAnswer("), source.indexOf("/**\n * Settle the run"));
+// The Activity writer a closing segment sends its last steps through (249a7090).
+const tick = source.slice(source.indexOf("function trailTick()"), source.indexOf("/**\n * Explicitly close this connection"));
 // What woke a segment decides whether it speaks (a868f41f): the real helpers, sliced.
 const voice = source.slice(source.indexOf("function segmentWake("), source.indexOf("function isCommandTurnUnbound("));
 const envelope = (details: unknown) => ({ content: [{ type: "text", text: JSON.stringify(details) }] });
@@ -44,9 +47,11 @@ function harness(gate?: Promise<void>, receipt?: (args: Record<string, unknown>)
 		trackTerminalPost: (post: Promise<void>) => posts.push(post), debug() {}, telemetry: { addMessageUsage() {} }, usageRefusal: new UsageRefusalReport(),
 		INTERACTION_EVENT_CUSTOM_TYPE: "interaction", QUESTION_DISMISSAL_EVENT_CUSTOM_TYPE: "dismissal", splitTurnAtBoundary() { throw new Error("speech split execution"); },
 		activeCommandStyles: new Map(), senderStyleRepairNeeded, formatSenderStyleRepair, REMOTE_INGRESS_CONTEXT_CUSTOM_TYPE,
-		remoteRunActivityPolicy: () => ({ reportTranscript: true }), FINAL_TRAIL_CHARS: 100000,
+		remoteRunActivityPolicy: () => ({ reportTranscript: true }),
 		planSettle() { throw new Error("legacy speech planner called"); }, isCommandTurnUnbound: () => false,
 		postToSession: async (_text: string, opts: { phase?: string }) => { assert.equal(opts.phase, "trail"); return true; },
+		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS,
+		nextTrailDelayMs: () => 0, keepInteractionContinuationAlive: async () => true, setTimeout,
 		callDevspec: async (token: string, name: string, args: Record<string, unknown>, opts: Record<string, unknown>) => {
 			(opts.beforeSend as () => void)?.();
 			requests.push({ token, name, args, opts });
@@ -60,7 +65,7 @@ function harness(gate?: Promise<void>, receipt?: (args: Record<string, unknown>)
 		},
 		pi: { on: (name: string, fn: typeof hooks[string]) => hooks[name] = fn, appendEntry: (type: string, data: unknown) => journal.push({ type, data }) },
 	};
-	const api = runInNewContext(stripTypeScriptTypes(`${voice}\n${speech}\n${segment}\n${contextHook}\n${endHook}\n({ prepareAssistantSpeech, postSegmentAnswer })`), sandbox);
+	const api = runInNewContext(stripTypeScriptTypes(`${voice}\n${speech}\n${tick}\n${segment}\n${contextHook}\n${endHook}\n({ prepareAssistantSpeech, postSegmentAnswer })`), sandbox);
 	return { hooks, ctx, t, bond, sandbox, requests, journal, warnings, api, drain: () => Promise.all(posts) };
 }
 

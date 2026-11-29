@@ -214,15 +214,17 @@ test("the connection stream is opened with the check-job version too", () => {
 	assert.match(open, /checkJobVersion: CHECK_JOB_VERSION/);
 });
 
-test("a check-job segment is nobody's request and gets no sessionless automation trail", () => {
+test("a check-job segment is nobody's request, and its steps go only to its own attempt, only in a room", () => {
 	const branch = remote.slice(remote.indexOf('} else if (userKind === "check_job") {'), remote.indexOf('} else if (userKind !== "local") {'));
 	assert.match(branch, /kind = "none";/);
 	assert.match(branch, /chain\?\.arriveNobody\(\);/);
-	// Sessionless check jobs and automations track turn state for work_subject/pickup/completion,
-	// and trailTick never posts trails without a room session or for quiet/automation turns.
-	const trail = remote.slice(remote.indexOf("function trailTick(): void {"), remote.indexOf("/**\n * Explicitly close"));
-	assert.match(trail, /if \(segmentIsQuiet\(turn\) \|\| isAutomationSegment\(turn\)\) return;/);
-	assert.match(trail, /if \(!getBond\(\)\?\.sessionId\) return;/);
+	// Check jobs and automations track turn state for work_subject/pickup/completion. Their
+	// steps go to Activity on the attempt their own pickup opened, and nothing goes without
+	// a room (item 249a7090). Behaviour: tests/work-subject-live.test.ts.
+	const route = remote.slice(remote.indexOf("function trailRoute("), remote.indexOf("type TrailSendOutcome"));
+	assert.match(route, /if \(!getBond\(\)\?\.sessionId\) return null;/);
+	const background = remote.slice(remote.indexOf("function isBackgroundSegment("), remote.indexOf("function trailRoute("));
+	assert.match(background, /isAutomationSegment\(t\) \|\| segmentIsQuiet\(t\)/);
 });
 
 test("bonded instructions say to resolve a duplicate of a task the agent wrote on the spot, pointing at the served contract for how", () => {

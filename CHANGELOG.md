@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.17 - 2026-11-29
+
+- **The line under Pi's prompt says what Pi is doing for DevSpec.** Beside the room and any task or automation it already showed, it now names the work under way in plain words: "Checking a task for conflicts", "Checking for stale tasks", "Fixing broken PR #74", "Fixing a broken requirement", "Running “Nightly sweep”", "Answering a room message", "Implementing" next to the task you claimed, and so on. It stays up between tool calls. When a check interrupts a task, the task comes back once the check is done, and the label goes away when Pi has nothing in hand. If DevSpec didn't say enough to be specific, Pi says what kind of work it is rather than showing an id.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.16 - 2026-11-29
 
 - **Pi stops showing Working for five minutes after a notice, a check or an automation.** When Pi woke for one of these, it could open two records of the same piece of work in DevSpec and close only one, so the room kept showing Working until the other ran out. Each wake now opens exactly one, in a room or not, and the room shows Pi Idle as soon as it finishes.

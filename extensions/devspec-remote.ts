@@ -164,9 +164,12 @@ import {
 	paintStatus,
 	previewFromText,
 	resetStatus,
+	rememberActivity,
 	setSessionPreview,
+	syncActivity,
 	syncBondIntoStatus,
 } from "./core/status-line.ts";
+import { automationActivity, checkJobActivity, noticeActivity } from "./core/activity-label.ts";
 import {
 	DirectedQuestionReceiptBatch,
 	TrailPostFence,
@@ -631,6 +634,30 @@ const commandTurnBindings = new CommandTurnBindings();
 const pendingWorkSubjects = new PendingWorkSubjects();
 
 function setPumpWorkSubject(active: PumpState, subject: WorkSubject | null): void {
+	applyPumpWorkSubject(active, subject);
+	refreshActivityStatus(active);
+}
+
+/**
+ * Name the DevSpec work under way in the terminal status line (item bb9df7f3),
+ * from what this pump reports to DevSpec as current. Called wherever that changes:
+ * the work subject, and whether Pi is working.
+ */
+function refreshActivityStatus(active: PumpState | null = pump): void {
+	const live = active && !active.stop && active === pump ? active : null;
+	if (syncActivity(live?.workSubject ?? null, Boolean(live?.busy))) paintStatus(lastCtx);
+}
+
+/** The words for each notice in a batch Pi is handed, for the status line. */
+function rememberNoticeActivities(notices: unknown): void {
+	if (!Array.isArray(notices)) return;
+	for (const notice of notices) {
+		const subject = workSubjectForNotices([notice]);
+		if (subject) rememberActivity(subject, noticeActivity(notice));
+	}
+}
+
+function applyPumpWorkSubject(active: PumpState, subject: WorkSubject | null): void {
 	if (subject) {
 		// CRITICAL (decisions 6459a009 & a2d9f38f): while a room command is parked
 		// waiting on owned background work (`activeCommandTurnIdentity !== null`),
@@ -2407,6 +2434,7 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
 async function beatBusy(busy: boolean, agentStats?: AgentStatsReport | null): Promise<void> {
 	const active = pump;
 	if (!active || active.stop) return;
+	refreshActivityStatus(active);
 	const interaction = activeInteractionRun(active);
 	if (interaction) {
 		if (busy) await keepInteractionContinuationAlive(interaction);
@@ -2665,6 +2693,7 @@ async function stopPump(ctx: ExtensionContext | null, reason: "local_stop" | "ow
 	parkedWorkGeneration = undefined;
 	active.workSubject = null;
 	active.workSubjectNeedsClear = false;
+	refreshActivityStatus(active);
 	revokeSystemNoticeState(active.systemNoticeKey);
 	active.automationQueue.invalidate();
 	dropWaitingCheckJobs(active);
@@ -3398,6 +3427,7 @@ async function deliverAutomationRun(
 	});
 	paintStatus(ctx);
 	const subject = workSubjectForAutomationRun(root);
+	rememberActivity(subject, automationActivity(root?.automation_name));
 	pendingWorkSubjects.remember(message, subject);
 	try {
 		pi_send(message, ctx.isIdle() ? "now" : "followUp");
@@ -3444,6 +3474,7 @@ function pumpWaitingCheckJobs(active: PumpState, ctx: ExtensionContext): void {
 					checkJobPickupHoldUntil = Date.now() + CHECK_JOB_PICKUP_HOLD_MS;
 					const message = formatCheckJobsMessage(jobs.map((job) => job.envelope), active.bond.codename ?? "this agent", { helpers: active.checkJobHelpers });
 					const subject = workSubjectForCheckJobs(jobs);
+					for (const job of jobs) rememberActivity(workSubjectForCheckJobs([job]), checkJobActivity(job.envelope));
 					pendingWorkSubjects.remember(message, subject);
 					try {
 						pi_send(message, "now");
@@ -3506,6 +3537,8 @@ function steerWaitingBetweenSteps(active: PumpState, outcome: string): void {
 	if (!batch) return;
 	const roomAttached = Boolean(active.bond.sessionId);
 	const inRunningTurn = !segmentAnswersNobody(turn);
+	for (const job of batch.checkJobs) rememberActivity(workSubjectForCheckJobs([job]), checkJobActivity(job.envelope));
+	rememberNoticeActivities(notices);
 	const details: BetweenStepDetails = {
 		delivery_id: batch.deliveryId,
 		check_job_ids: batch.checkJobs.map((job) => job.id),
@@ -3813,6 +3846,7 @@ async function reviveRecoverableBond(
 			parkedWorkSubject = null;
 			active.workSubject = null;
 			active.workSubjectNeedsClear = false;
+			refreshActivityStatus(active);
 			active.advisoryCarry = [];
 			active.attachmentRetryAttempts.clear();
 			active.automationQueue.invalidate();
@@ -4271,6 +4305,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 			parkedWorkSubject = null;
 			active.workSubject = null;
 			active.workSubjectNeedsClear = false;
+			refreshActivityStatus(active);
 			const next = {
 				...active.bond,
 				sessionId: serverSessionId ?? undefined,
@@ -5459,6 +5494,7 @@ export default function (pi: ExtensionAPI) {
 		// harness-attributed run from this model-visible custom message.
 		systemNoticeTurnPending = true;
 		pendingSystemNoticeWorkSubject = workSubjectForNotices(details.notices);
+		rememberNoticeActivities(details.notices);
 		try {
 			pi.sendMessage({
 				customType: SYSTEM_NOTICE_CUSTOM_TYPE,
@@ -6004,6 +6040,7 @@ export default function (pi: ExtensionAPI) {
 				captureNoticeReply(turn, msg?.details);
 				const notices = (msg?.details as { notices?: unknown[] } | undefined)?.notices;
 				const noticeSubject = Array.isArray(notices) ? workSubjectForNotices(notices) : null;
+				rememberNoticeActivities(notices);
 				if (noticeSubject) {
 					const changed = !workSubjectEquals(pump?.workSubject, noticeSubject);
 					turn.workSubject = noticeSubject;
@@ -6402,6 +6439,7 @@ export default function (pi: ExtensionAPI) {
 		if (!active) return;
 		active.workSubject = null;
 		active.workSubjectNeedsClear = false;
+		refreshActivityStatus(active);
 		if (active.interactionRetryTimer) clearTimeout(active.interactionRetryTimer);
 		active.interactionRetryTimer = undefined;
 		if (active.controlResultRetryTimer) clearTimeout(active.controlResultRetryTimer);

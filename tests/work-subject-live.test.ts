@@ -23,6 +23,7 @@ import { saveLogin } from "../extensions/core/auth-store.ts";
 import { parsePostSessionReceipt, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
 import { projectTrailArgs, projectTrailResult } from "../extensions/core/trail-projection.ts";
 import { resetSystemNoticeStateForTests } from "../extensions/core/system-notice.ts";
+import { getStatusSnapshot, formatStatusLine } from "../extensions/core/status-line.ts";
 import {
 	ACTIVITY_PROGRESS_STALENESS_HOURS,
 	ACTIVITY_PROGRESS_STALENESS_MS,
@@ -513,6 +514,7 @@ async function loadRemote() {
 	const warnings: string[] = [];
 	const sentCustomMessages: Array<{ customType: string; content: string; details?: unknown }> = [];
 	const sentUserMessages: string[] = [];
+	const statusTexts: Array<string | undefined> = [];
 	let idle = true;
 	const pi = {
 		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
@@ -558,8 +560,13 @@ async function loadRemote() {
 		},
 		ui: {
 			notify: (msg: string, level?: string) => { if (level === "warning" || level === "error") warnings.push(msg); },
-			setStatus: () => {},
-			setWidget: () => {},
+			setStatus: (_key: string, text: string | undefined) => { statusTexts.push(text); },
+			// The TUI status line is a widget: keep what it renders at a wide terminal.
+			setWidget: (_key: string, factory: unknown) => {
+				if (typeof factory !== "function") { statusTexts.push(undefined); return; }
+				const widget = (factory as (tui: unknown, theme: { fg: (r: string, v: string) => string }) => { render(width: number): string[] })(null, { fg: (_r, v) => v });
+				statusTexts.push(widget.render(200).join("\n"));
+			},
 			theme: { fg: (_role: string, value: string) => value },
 		},
 	} as unknown as ExtensionContext;
@@ -586,6 +593,7 @@ async function loadRemote() {
 		onBus: (name: string, fn: (data: unknown) => void) => (pi.events as { on: (n: string, f: (d: unknown) => void) => () => void }).on(name, fn),
 		sentCustomMessages,
 		sentUserMessages,
+		statusTexts,
 		warnings,
 		stripProject,
 	};
@@ -790,6 +798,58 @@ test("system_notice (unlinked_commit_item_review) reports exact system_notice wo
 		reason: "turn_end",
 		attempt_id: "00000000-0000-4000-8000-000000000001",
 	});
+});
+
+test("the terminal status line names a check while it runs, between tool calls, and drops it when Pi is idle (bb9df7f3)", async () => {
+	const pi = await loadRemote();
+	await pi.start();
+	const checkEnvelope = {
+		id: CHECK_JOB_ID,
+		kind: "check_job",
+		check_job_id: CHECK_JOB_ID,
+		check_kind: "conflict",
+		record: { type: "task", id: "9b2d6c1e-1111-4222-8333-444455556666", title: "Verify check" },
+		entries: 1,
+		yours: false,
+		offered_at: "2026-11-28T02:00:00.000Z",
+		delivery_connection_id: CONNECTION,
+	};
+	srv.rememberDispatch(CHECK_JOB_ID, checkEnvelope);
+	srv.enqueuePoll({
+		connection_id: CONNECTION,
+		session_id: ROOM_SESSION,
+		attached_at: "2026-11-28T00:00:00.000Z",
+		speech_attachment_id: "att-1",
+		changed: false,
+		dispatches: [checkEnvelope],
+		dispatch_cursor: "disp-1",
+		cursor_v2: null,
+		system_notice_version: 3,
+		system_notice_cursor: null,
+		system_notices: [],
+	});
+	await until(() => pi.sentUserMessages.length === 1, 2_000, "check job delivered");
+	const wakeMsg = pi.sentUserMessages[0]!;
+	pi.setIdle(false);
+	await pi.run("before_agent_start", { prompt: wakeMsg });
+	await pi.run("agent_start", {});
+	await pi.run("message_start", { message: { role: "user", content: wakeMsg } });
+	await until(() => getStatusSnapshot().activity === "Checking a task for conflicts", 2_000, "the check is named once Pi is on it");
+
+	await pi.run("tool_execution_start", { toolCallId: "c1", toolName: "claim_check_job", args: { check_job_id: CHECK_JOB_ID } });
+	assert.match(formatStatusLine(getStatusSnapshot()) ?? "", /Checking a task for conflicts · taking a check/);
+	await pi.run("tool_execution_end", { toolCallId: "c1", toolName: "claim_check_job", result: { content: [] }, isError: false });
+	// Between tool calls the label stays; the check's id is never the description.
+	assert.equal(getStatusSnapshot().activity, "Checking a task for conflicts");
+	assert.ok(pi.statusTexts.some((t) => t?.includes("Checking a task for conflicts")), "painted to the terminal");
+	assert.ok(pi.statusTexts.every((t) => !t?.includes(CHECK_JOB_ID)));
+
+	await pi.run("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Ruled." }] } });
+	pi.setIdle(true);
+	await pi.run("agent_settled", {});
+	await until(() => srv.callsOf("report_complete").length === 1, 2_000, "the check's work closes");
+	await until(() => getStatusSnapshot().activity === undefined, 2_000, "no label once Pi is idle");
+	assert.match(formatStatusLine(getStatusSnapshot()) ?? "", /^DevSpec: /, "the rest of the line stays");
 });
 
 test("check_job wake reports check_job work_subject, streams granular trail without check-plumbing tools, stays chat-silent, and closes cleanly", async () => {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.17 - 2026-11-29
+
+- **The line under Pi's prompt says what Pi is doing for DevSpec.** Beside the room and any task or automation it already showed, it now names the work under way in plain words: "Checking a task for conflicts", "Checking for stale tasks", "Fixing broken PR #74", "Fixing a broken requirement", "Running “Nightly sweep”", "Answering a room message", "Implementing" next to the task you claimed, and so on. It stays up between tool calls. When a check interrupts a task, the task comes back once the check is done, and the label goes away when Pi has nothing in hand. If DevSpec didn't say enough to be specific, Pi says what kind of work it is rather than showing an id.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.16 - 2026-11-29
+
+- **Pi stops showing Working for five minutes after a notice, a check or an automation.** When Pi woke for one of these, it could open two records of the same piece of work in DevSpec and close only one, so the room kept showing Working until the other ran out. Each wake now opens exactly one, in a room or not, and the room shows Pi Idle as soon as it finishes.
+- **Background Activity always lands on the right work.** Pi's live Activity updates for a notice, check or automation now name the piece of work DevSpec opened for it, as its completion already did, so an update that arrives late can never be filed under newer work.
+- **When DevSpec turns down one of those updates, Pi says why.** If the work had already finished, or DevSpec has no record of it, the terminal says so in those words instead of a general "did not accept".
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.15 - 2026-11-29
 
 - Pi agents can hold a dependency update back until a date. When an update needs only the right timing, such as not before 1 January, the inventory tools now accept a "not before" date condition instead of a task. DevSpec marks the update worth another look on that day, so it lands like any other update.

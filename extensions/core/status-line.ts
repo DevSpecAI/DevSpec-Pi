@@ -20,6 +20,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { TOOL_LOADER_NAME, isCallableModelVerb } from "./model-surface.ts";
 import { safeHasUI, withLiveUi } from "./ctx-guard.ts";
+import { genericActivity } from "./activity-label.ts";
 
 export const STATUS_KEY = "devspec-remote";
 
@@ -43,6 +44,10 @@ export interface StatusSnapshot {
 	automationName?: string;
 	/** Currently executing DevSpec verb (MCP name). */
 	verb?: string;
+	/** The DevSpec work under way, in words (item bb9df7f3, activity-label.ts). */
+	activity?: string;
+	/** The kind of work `activity` names (a work subject kind). */
+	activityKind?: string;
 }
 
 export interface StatusUi {
@@ -64,6 +69,18 @@ interface StatusStore {
 	current: StatusSnapshot;
 	live: LiveVerb[];
 	lastUi: StatusUi | null;
+	/**
+	 * The words for each wake Pi has been handed and not yet finished, by
+	 * `<kind>:<id>` (rememberActivity). An entry goes when its work stops being
+	 * current (syncActivity) or the connection resets, so it holds only wakes still
+	 * to come or under way.
+	 */
+	activityDetails: Map<string, string>;
+	/** The `<kind>:<id>` the activity label currently names. */
+	activityKey?: string;
+	/** The last work subject and working state syncActivity was given, to re-word it when a task is claimed or let go. */
+	activitySubject?: { kind: string; id?: string } | null;
+	activityBusy?: boolean;
 }
 
 const GLOBAL_KEY = "__devspecPiStatus";
@@ -71,9 +88,12 @@ const GLOBAL_KEY = "__devspecPiStatus";
 function store(): StatusStore {
 	const g = globalThis as unknown as Record<string, StatusStore | undefined>;
 	if (!g[GLOBAL_KEY]) {
-		g[GLOBAL_KEY] = { current: {}, live: [], lastUi: null };
+		g[GLOBAL_KEY] = { current: {}, live: [], lastUi: null, activityDetails: new Map() };
 	}
-	return g[GLOBAL_KEY] as StatusStore;
+	const s = g[GLOBAL_KEY] as StatusStore;
+	// A store made by an older copy of this module in the same process.
+	if (!(s.activityDetails instanceof Map)) s.activityDetails = new Map();
+	return s;
 }
 
 export function getStatusSnapshot(): StatusSnapshot {
@@ -89,6 +109,10 @@ export function resetStatus(): void {
 	s.current = {};
 	s.live = [];
 	s.lastUi = null;
+	s.activityDetails = new Map();
+	s.activityKey = undefined;
+	s.activitySubject = undefined;
+	s.activityBusy = undefined;
 }
 
 export function patchStatus(patch: Partial<StatusSnapshot>): StatusSnapshot {
@@ -262,7 +286,7 @@ export function extractAutomationRef(value: unknown): {
 export type StatusTextStyle = (role: "text" | "dim", text: string) => string;
 
 export function formatStatusLine(snap: StatusSnapshot, width = Infinity, style: StatusTextStyle = (_role, text) => text): string | undefined {
-	if (!snap.codename && !snap.sessionId && !snap.workTitle && !snap.automationName && !snap.verb) return undefined;
+	if (!snap.codename && !snap.sessionId && !snap.workTitle && !snap.automationName && !snap.verb && !snap.activity) return undefined;
 
 	// No fixed title caps: take the full row when it fits. Under pressure,
 	// shorten project, work, then session; never abbreviate the agent identity.
@@ -278,7 +302,12 @@ export function formatStatusLine(snap: StatusSnapshot, width = Infinity, style: 
 		else if (snap.sessionPreview) add(snap.sessionPreview, 3, "untitled “", "”", "dim");
 		else add("untitled", 3, "", "", "dim");
 	}
-	if (snap.automationName) add(snap.automationName, 1, "automation “", "”");
+	// What Pi is doing now outlasts every other field but its name: it is the
+	// question the line answers at a glance.
+	if (snap.activity) add(snap.activity, 4);
+	// A running automation's label already names it.
+	const activityNamesAutomation = snap.activityKind === "automation_run" && snap.activity?.startsWith("Running “");
+	if (snap.automationName && !activityNamesAutomation) add(snap.automationName, 1, "automation “", "”");
 	if (snap.workTitle) add(snap.workTitle, 1, "“", "”");
 	if (snap.verb) add(verbLabel(snap.verb), 2, "", "", "dim");
 	// Allocate width on plain text, then style individual roles. Never wrap the
@@ -352,18 +381,65 @@ export function noteVerbEnd(toolCallId: string): void {
 	syncLiveVerb();
 }
 
+/** Re-word the current activity after a task is claimed or let go (a room message while a task is claimed is task work). */
+function resyncActivity(): void {
+	const s = store();
+	if (s.activityBusy !== undefined) syncActivity(s.activitySubject, s.activityBusy);
+}
+
 export function noteWork(ref: { id?: string; title?: string }): void {
 	if (!ref.id && !ref.title) return;
 	patchStatus({
 		workId: ref.id,
 		workTitle: ref.title,
 	});
+	resyncActivity();
 }
 
 export function clearWork(id?: string): void {
 	const current = store().current;
 	if (id && current.workId && current.workId !== id) return;
 	patchStatus({ workId: undefined, workTitle: undefined });
+	resyncActivity();
+}
+
+/** The work a wake describes, `<kind>:<id>`, as its work subject names it. */
+function activityKey(subject: { kind?: unknown; id?: unknown } | null | undefined): string | undefined {
+	if (!subject || typeof subject.kind !== "string") return undefined;
+	return typeof subject.id === "string" && subject.id ? `${subject.kind}:${subject.id.toLowerCase()}` : subject.kind;
+}
+
+/**
+ * Keep the words for a wake Pi has just been handed (a check job, a notice, an
+ * automation run), until it is under way and done (syncActivity).
+ */
+export function rememberActivity(subject: { kind: string; id: string } | null | undefined, label: string): void {
+	const key = activityKey(subject);
+	if (key && label) store().activityDetails.set(key, label);
+}
+
+/**
+ * Name the DevSpec work under way from what Pi reports to DevSpec as current: its
+ * work subject while it is working (`busy`), and nothing once it is not. Worked out
+ * afresh each time from the current subject, so a late end of older work cannot
+ * clear a newer label, and returning to a task after a check shows the task again.
+ * Returns true when the label changed.
+ */
+export function syncActivity(subject: { kind: string; id?: string } | null | undefined, busy: boolean): boolean {
+	const s = store();
+	s.activitySubject = subject ?? null;
+	s.activityBusy = busy;
+	const key = busy ? activityKey(subject) : undefined;
+	if (s.activityKey && s.activityKey !== key) s.activityDetails.delete(s.activityKey);
+	s.activityKey = key;
+	const claimedTask = Boolean(s.current.workTitle || s.current.workId);
+	const activity = !busy
+		? undefined
+		: (key && s.activityDetails.get(key)) || genericActivity(subject?.kind ?? "", { claimedTask });
+	const kind = busy ? subject?.kind : undefined;
+	if (s.current.activity === activity && s.current.activityKind === kind) return false;
+	patchStatus({ activity, activityKind: kind });
+	return true;
 }
 
 export function noteAutomation(ref: { id?: string; runId?: string; name?: string }): void {

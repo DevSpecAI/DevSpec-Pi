@@ -158,6 +158,8 @@ function rig(options: { sessionId?: string | null; settled?: string[]; turn?: Re
 		set runActive(value: boolean) { state.runActive = value; },
 		getBond: () => active.bond,
 		noteAutomation() {}, paintStatus() {}, noteProgressEvent() {}, debug() {},
+		// The status line's words for each wake (bb9df7f3) are not what these tests are about.
+		rememberActivity() {}, rememberNoticeActivities() {}, checkJobActivity: () => "", automationActivity: () => "",
 		usageRefusal: new UsageRefusalReport(),
 		notify: (_ctx: unknown, message: string) => toasts.push(message),
 		signalWake: () => calls.push("signalWake"),

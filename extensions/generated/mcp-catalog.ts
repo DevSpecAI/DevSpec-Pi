@@ -2,13 +2,13 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: ee6405f4c32d6ce59fdd5b9741217fd482b46a986e865dc8c709c0332a365f38
+ * Schema fingerprint: 226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3
  * Description fingerprint: 5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246
- * Regenerated: 2026-11-29T17:22:33.487Z
+ * Regenerated: 2026-11-29T22:52:44.527Z
  */
-export const MCP_CATALOG_FINGERPRINT = "ee6405f4c32d6ce59fdd5b9741217fd482b46a986e865dc8c709c0332a365f38";
+export const MCP_CATALOG_FINGERPRINT = "226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3";
 export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-29T17:22:33.487Z";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-29T22:52:44.528Z";
 export const TOOL_CATALOG_VERSION = "5aaaa2f8a1ba30bcb8a56aeec8c42d1daa55c468324c57e6daa06e0f175e0ead";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
@@ -17299,7 +17299,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						},
 						"additionalProperties": {}
 					},
-					"description": "Optional structured activity (thinking, tool, domain and subagent events, each with a seq), replaced by seq. Display only; never returned by get_session_transcript. Do not include your spoken answer. Omitted: events already stored are kept."
+					"description": "Optional structured activity (thinking, tool, domain and subagent events, each with a seq), replaced by seq. Display only; never returned by get_session_transcript. Do not include your spoken answer. A step may also carry version, a whole number you raise each time you send a newer state of that step: DevSpec keeps the copy with the highest version, so a late resend never moves a finished step back to running, and reports older copies in step_stale. Send a version on every copy of a step once you send one. Omitted: events already stored are kept."
 				},
 				"agent_stats": {
 					"type": "object",
@@ -17573,7 +17573,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"x-devspec-host-only": true,
 					"format": "uuid",
-					"description": "Host-only: the exact interaction attempt from report_pickup; valid only with an interaction or dismissal identity and command_turn_unbound:true."
+					"description": "Host-only: the attempt_id report_pickup returned for the work this post belongs to. On a phase trail update, send it so the steps are filed under exactly that work: DevSpec refuses the update, storing nothing, when that work is not this connection's (refusal.reason work_not_found) or has finished (work_closed), and never files it under other work. Omitted: DevSpec files the update under the connection's current work, as before. Not combinable with command_turn_id, and refused on other phases. With an interaction or dismissal identity it is that continuation's exact attempt, and needs command_turn_unbound:true."
 				},
 				"interaction_event_id": {
 					"type": "string",
@@ -17706,7 +17706,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						},
 						"additionalProperties": {}
 					},
-					"description": "Optional structured activity (thinking, tool, domain and subagent events, each with a seq), replaced by seq. Display only; never returned by get_session_transcript. Do not include your spoken answer. Omitted: events already stored are kept."
+					"description": "Optional structured activity (thinking, tool, domain and subagent events, each with a seq), replaced by seq. Display only; never returned by get_session_transcript. Do not include your spoken answer. A step may also carry version, a whole number you raise each time you send a newer state of that step: DevSpec keeps the copy with the highest version, so a late resend never moves a finished step back to running, and reports older copies in step_stale. Send a version on every copy of a step once you send one. Omitted: events already stored are kept."
 				},
 				"agent_stats": {
 					"type": "object",
@@ -22490,7 +22490,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"type": "null"
 						}
 					],
-					"description": "Host-only. Mechanically reported wake/work subject for a non-command turn (server_notice, system_notice, check_job, automation_run, or terminal). Opens or refreshes a source-less working attempt without picking up, retiring, or marking delivered any waiting room command. Must not be mixed with command_turn_id, attempt_id, local_activity_version, speech_scope, or interaction identity."
+					"description": "Host-only. Mechanically reported wake/work subject for a non-command turn (server_notice, system_notice, check_job, automation_run, or terminal), sent once when that wake starts. The wake gets its own working attempt, and the attempt_id returned names only it: send that attempt_id on the wake's post_session_message trail updates and on its report_complete, so a late update or completion can never land on other work. Open work is reused only when it is the same check job, notice or automation run picked up again; any other open background work is closed as superseded, and a room command's work stays open and is never returned as this wake's. No waiting room command is picked up, retired or marked delivered. Must not be mixed with command_turn_id, attempt_id, local_activity_version, speech_scope, or interaction identity."
 				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
@@ -22848,7 +22848,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"attempt_id": {
 					"type": "string",
 					"format": "uuid",
-					"description": "Close this exact attempt. Send at most one of attempt_id, command_turn_id and command_turn_unbound."
+					"description": "Close this exact attempt: for background work, the attempt_id report_pickup returned for it, so a late completion closes only that work and never newer work. Work that is not this connection's changes nothing and the reply carries refusal.reason work_not_found; work that already finished changes nothing and carries work_closed. Send at most one of attempt_id, command_turn_id and command_turn_unbound."
 				},
 				"command_turn_id": {
 					"type": "string",
@@ -22885,7 +22885,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"attempt_id": {
 					"type": "string",
 					"format": "uuid",
-					"description": "Close this exact attempt. Send at most one of attempt_id, command_turn_id and command_turn_unbound."
+					"description": "Close this exact attempt: for background work, the attempt_id report_pickup returned for it, so a late completion closes only that work and never newer work. Work that is not this connection's changes nothing and the reply carries refusal.reason work_not_found; work that already finished changes nothing and carries work_closed. Send at most one of attempt_id, command_turn_id and command_turn_unbound."
 				},
 				"command_turn_id": {
 					"type": "string",

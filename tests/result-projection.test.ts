@@ -1065,7 +1065,16 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// input moved, verb count (107 model / 12 pump / 1 never-model) and projection families
 		// unchanged. Benchmark before/after: initial surface 88,927 -> 91,272 estimated tokens;
 		// every check passes.
-		"081d62a496072a2023fcd39c2ed165fa8a6aaf0115b73e2a2edeb0b58b096a12",
+		// Rebaselined 2026-11-29 for item fb0921b4 (v0.15.15 not-before date): regenerated against
+		// DevSpecV2 origin/staging 7b5ac6968, after pull request 1744 merged. Only the dependency
+		// condition on `record_dependency_review`, `record_inventory_entry` and
+		// `revise_inventory_entry` changed: `kind` gains `date_reached` (with its description),
+		// conditions gain an optional `date` (YYYY-MM-DD, a UTC calendar day after decided_on), and
+		// `blocker_kind`'s description says coordinated_rollout also covers waiting on the right
+		// timing. No required input moved, verb count (107 model / 12 pump / 1 never-model) and
+		// projection families unchanged. Benchmark before/after: initial surface 91,272 -> 91,586
+		// estimated tokens; every check passes.
+		"c2b6f9b42b15f12dd2edf48433aa626229372eb27599a2a6dd83e9815bc993c8",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });

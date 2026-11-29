@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.15 - 2026-11-29
+
+- Pi agents can hold a dependency update back until a date. When an update needs only the right timing, such as not before 1 January, the inventory tools now accept a "not before" date condition instead of a task. DevSpec marks the update worth another look on that day, so it lands like any other update.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.14 - 2026-11-29
 
 - **Pi sends each Activity step once.** Each live Activity update now carries only the steps that are new or have changed since DevSpec last confirmed one, instead of the whole list every time, and the final answer carries no copy of the list. A long job no longer sends more data the longer it runs.

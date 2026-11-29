@@ -2,13 +2,13 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: d9c1ca43fafebdc809eb786edf1dd3a83e91e6fbeb448f41724d68631fcd0e73
+ * Schema fingerprint: ee6405f4c32d6ce59fdd5b9741217fd482b46a986e865dc8c709c0332a365f38
  * Description fingerprint: 5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246
- * Regenerated: 2026-11-29T11:13:30.132Z
+ * Regenerated: 2026-11-29T17:22:33.487Z
  */
-export const MCP_CATALOG_FINGERPRINT = "d9c1ca43fafebdc809eb786edf1dd3a83e91e6fbeb448f41724d68631fcd0e73";
+export const MCP_CATALOG_FINGERPRINT = "ee6405f4c32d6ce59fdd5b9741217fd482b46a986e865dc8c709c0332a365f38";
 export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-29T11:13:30.132Z";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-29T17:22:33.487Z";
 export const TOOL_CATALOG_VERSION = "5aaaa2f8a1ba30bcb8a56aeec8c42d1daa55c468324c57e6daa06e0f175e0ead";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
@@ -14206,9 +14206,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 											"advisory_severity_changes",
 											"advisory_range_changes",
 											"advisory_exploit_known",
-											"dependency_scope_changes"
+											"dependency_scope_changes",
+											"date_reached"
 										],
-										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped). The three advisory kinds belong to an accepted advisory."
+										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped); date_reached (not before a day: send date. For an update held back only because it needs the right timing, such as not before 1 January, instead of a task; DevSpec marks it worth another look on that day so it lands like any other update. If a person still has to choose the day, wait on that choice with requirement_met instead). The three advisory kinds belong to an accepted advisory; date_reached belongs to an update held back."
 									},
 									"ecosystem": {
 										"type": "string",
@@ -14257,6 +14258,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 										],
 										"description": "dependency_scope_changes: build_only (it only runs while building and testing) or shipped (it is in what users run), as it is now."
 									},
+									"date": {
+										"type": "string",
+										"description": "date_reached: the first day the update may land, YYYY-MM-DD, a calendar day in UTC (it is reached at 00:00 UTC). It must be after decided_on."
+									},
 									"note": {
 										"description": "Words beside the fact, in plain prose (at most 2,000 characters). Never instead of the fact.",
 										"type": [
@@ -14286,7 +14291,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 									"type": "null"
 								}
 							],
-							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on a step outside the repository, tracked by its task, or on the right timing, recorded as a date_reached condition)."
 						},
 						"blocked_by_entry_id": {
 							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
@@ -14702,9 +14707,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 											"advisory_severity_changes",
 											"advisory_range_changes",
 											"advisory_exploit_known",
-											"dependency_scope_changes"
+											"dependency_scope_changes",
+											"date_reached"
 										],
-										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped). The three advisory kinds belong to an accepted advisory."
+										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped); date_reached (not before a day: send date. For an update held back only because it needs the right timing, such as not before 1 January, instead of a task; DevSpec marks it worth another look on that day so it lands like any other update. If a person still has to choose the day, wait on that choice with requirement_met instead). The three advisory kinds belong to an accepted advisory; date_reached belongs to an update held back."
 									},
 									"ecosystem": {
 										"type": "string",
@@ -14753,6 +14759,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 										],
 										"description": "dependency_scope_changes: build_only (it only runs while building and testing) or shipped (it is in what users run), as it is now."
 									},
+									"date": {
+										"type": "string",
+										"description": "date_reached: the first day the update may land, YYYY-MM-DD, a calendar day in UTC (it is reached at 00:00 UTC). It must be after decided_on."
+									},
 									"note": {
 										"description": "Words beside the fact, in plain prose (at most 2,000 characters). Never instead of the fact.",
 										"type": [
@@ -14782,7 +14792,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 									"type": "null"
 								}
 							],
-							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on a step outside the repository, tracked by its task, or on the right timing, recorded as a date_reached condition)."
 						},
 						"blocked_by_entry_id": {
 							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
@@ -15238,9 +15248,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 											"advisory_severity_changes",
 											"advisory_range_changes",
 											"advisory_exploit_known",
-											"dependency_scope_changes"
+											"dependency_scope_changes",
+											"date_reached"
 										],
-										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped). The three advisory kinds belong to an accepted advisory."
+										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped); date_reached (not before a day: send date. For an update held back only because it needs the right timing, such as not before 1 January, instead of a task; DevSpec marks it worth another look on that day so it lands like any other update. If a person still has to choose the day, wait on that choice with requirement_met instead). The three advisory kinds belong to an accepted advisory; date_reached belongs to an update held back."
 									},
 									"ecosystem": {
 										"type": "string",
@@ -15289,6 +15300,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 										],
 										"description": "dependency_scope_changes: build_only (it only runs while building and testing) or shipped (it is in what users run), as it is now."
 									},
+									"date": {
+										"type": "string",
+										"description": "date_reached: the first day the update may land, YYYY-MM-DD, a calendar day in UTC (it is reached at 00:00 UTC). It must be after decided_on."
+									},
 									"note": {
 										"description": "Words beside the fact, in plain prose (at most 2,000 characters). Never instead of the fact.",
 										"type": [
@@ -15318,7 +15333,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 									"type": "null"
 								}
 							],
-							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on a step outside the repository, tracked by its task, or on the right timing, recorded as a date_reached condition)."
 						},
 						"blocked_by_entry_id": {
 							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
@@ -15756,9 +15771,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 											"advisory_severity_changes",
 											"advisory_range_changes",
 											"advisory_exploit_known",
-											"dependency_scope_changes"
+											"dependency_scope_changes",
+											"date_reached"
 										],
-										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped). The three advisory kinds belong to an accepted advisory."
+										"description": "What would change the judgement, as a fact DevSpec can check: other_dependency_version (another dependency reaches a version: send package and version, and ecosystem when it differs); newer_release (a release of this dependency newer than `than`; omitted, the version not taken, else the version the project is on); requirement_met (a named missing feature or requirement arrives: send requirement); dependency_version_changes (the project moves off the version judged); advisory_severity_changes (the advisory is no longer rated `severity`); advisory_range_changes (its affected range is no longer `affected_range`); advisory_exploit_known (an exploit becomes known); dependency_scope_changes (it stops being `scope`: build_only or shipped); date_reached (not before a day: send date. For an update held back only because it needs the right timing, such as not before 1 January, instead of a task; DevSpec marks it worth another look on that day so it lands like any other update. If a person still has to choose the day, wait on that choice with requirement_met instead). The three advisory kinds belong to an accepted advisory; date_reached belongs to an update held back."
 									},
 									"ecosystem": {
 										"type": "string",
@@ -15807,6 +15823,10 @@ export const MCP_CATALOG: CatalogEntry[] = [
 										],
 										"description": "dependency_scope_changes: build_only (it only runs while building and testing) or shipped (it is in what users run), as it is now."
 									},
+									"date": {
+										"type": "string",
+										"description": "date_reached: the first day the update may land, YYYY-MM-DD, a calendar day in UTC (it is reached at 00:00 UTC). It must be after decided_on."
+									},
 									"note": {
 										"description": "Words beside the fact, in plain prose (at most 2,000 characters). Never instead of the fact.",
 										"type": [
@@ -15836,7 +15856,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 									"type": "null"
 								}
 							],
-							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on a step outside the repository, tracked by its task, or on the right timing, recorded as a date_reached condition)."
 						},
 						"blocked_by_entry_id": {
 							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.14 - 2026-11-29
+
+- **Pi sends each Activity step once.** Each live Activity update now carries only the steps that are new or have changed since DevSpec last confirmed one, instead of the whole list every time, and the final answer carries no copy of the list. A long job no longer sends more data the longer it runs.
+- **Steps no longer overwrite each other.** Every step keeps its own number across a whole piece of work, including when a reply is split into several messages or picks up again after background work, so all of them appear in Activity, in order.
+- **A dropped update is sent again.** If an Activity update times out or its answer is lost, Pi sends the same steps again after 2, 4 and 8 seconds, then every 10 seconds while the work runs, and Activity keeps updating. Only DevSpec refusing an update stops Activity for that work, and Pi shows DevSpec's reason in the terminal. Before the answer closes the work, Pi makes up to three attempts to send its last steps, and says in the terminal how many could not be delivered, if any. The "Not replaying automatically" warning no longer appears for Activity.
+- **Checks, notices and automations show their steps in the room.** While Pi handles one of these in a room, its steps go to that room's Activity, as for room messages. Outside a room nothing is sent. Spoken replies, thinking and provider errors are unchanged.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.13 - 2026-11-29
 
 - Pi agents can review dependency updates again. The dependency review tool now offers what DevSpec asks for: whether the package runs in the live app or only at build time, which areas it touches, what could go wrong, and what to check once it is deployed. It also offers how to record the result of that live check. Held-back dependency updates can record what is blocking them.

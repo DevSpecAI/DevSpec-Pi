@@ -148,6 +148,10 @@ test("every Activity refusal reads as what happened and what to do, never as Dev
 		[{ ...ids, reason: "stale_generation" }, "room_moved_on", "the room has moved on to newer work"],
 		[{ error: "Your message was NOT stored (no_unanswered_dispatch). Refresh." }, "room_moved_on", "the room has moved on to newer work"],
 		[{ error: "Failed to store activity steps: merged remote projection trail events exceed cardinality limit" }, "not_saved", "DevSpec could not save its latest update. The next piece of work starts sending again"],
+		// An update that named its work (attempt_id) and was refused: DevSpec a79d06ab's shape (item 76d0b6cf).
+		[{ ...ids, skipped: true, error: "The work attempt_id names has finished, so it takes no more Activity. Nothing from this post was stored.", refusal: { reason: "work_closed", field: "attempt_id", attempt_id: ids.attempt_id }, delivery: { status: "skipped", retryable: false }, retryable: false }, "work_closed", "DevSpec had already closed this work, so its later steps have nowhere to go"],
+		[{ ...ids, skipped: true, error: "attempt_id names no work on this connection. Nothing from this post was stored.", refusal: { reason: "work_not_found", field: "attempt_id", attempt_id: ids.attempt_id }, delivery: { status: "rejected", reason: "work_not_found", retryable: false } }, "no_open_work", "DevSpec has no open record of this work to add steps to"],
+		[{ ...ids, skipped: true, refusal: { reason: "work_needs_continuation_identity", field: "attempt_id", attempt_id: ids.attempt_id } }, "needs_continuation", "DevSpec says this work continues an answered question, and Pi did not send it as that question's work"],
 		[{ ...ids, reason: "something_new" }, "refused", "DevSpec did not accept its latest update"],
 	];
 	for (const [refusal, cause, words] of cases) {

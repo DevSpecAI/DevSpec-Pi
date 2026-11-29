@@ -1570,7 +1570,7 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 		const cause = trailRefusalCause(refusal);
 		debug("trail refused", { skipped: refusedStatus === "skipped", rejected: refusedStatus === "rejected", malformed: refusedStatus === "malformed",
 			attemptMismatch: cause === "filed_elsewhere", workClosed: cause === "work_closed", noOpenWork: cause === "no_open_work",
-			notConnected: cause === "not_connected", roomMovedOn: cause === "room_moved_on", notSaved: cause === "not_saved",
+			notConnected: cause === "not_connected", roomMovedOn: cause === "room_moved_on", notSaved: cause === "not_saved", needsContinuation: cause === "needs_continuation",
 			owedSteps: trail.unacknowledgedCount });
 		const notice = delivery.refusalNotice();
 		if (notice) {

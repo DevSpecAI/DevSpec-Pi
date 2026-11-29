@@ -344,6 +344,8 @@ export type TrailRefusalCause =
 	| "room_moved_on"
 	/** DevSpec accepted the update but could not save it. */
 	| "not_saved"
+	/** The work named continues an answered or dismissed question, which Pi did not name it as. */
+	| "needs_continuation"
 	/** DevSpec answered, but not with anything Pi can read as a confirmation. */
 	| "unreadable"
 	/** Any other refusal. */
@@ -365,6 +367,11 @@ const TRAIL_REFUSAL_CODES: Record<string, TrailRefusalCause> = {
 	stale_pointer: "room_moved_on",
 	no_unanswered_dispatch: "room_moved_on",
 	conflict: "room_moved_on",
+	// Refusals of an update that named its work by attempt_id (DevSpec a79d06ab,
+	// item 76d0b6cf): the reason is in the nested `refusal`.
+	work_closed: "work_closed",
+	work_not_found: "no_open_work",
+	work_needs_continuation_identity: "needs_continuation",
 };
 
 /** Text-only refusals DevSpec sends for a trail update, by what they mean. */
@@ -379,7 +386,8 @@ export function trailRefusalCause(refusal: PostSessionRefusal | undefined): Trai
 	if (!refusal) return "unreadable";
 	if (refusal.reason === TRAIL_ATTEMPT_MISMATCH) return "filed_elsewhere";
 	const delivery = record(refusal.delivery);
-	for (const code of [refusal.reason, delivery?.reason, refusal.outcome, delivery?.outcome]) {
+	const named = record(refusal.refusal);
+	for (const code of [refusal.reason, named?.reason, delivery?.reason, refusal.outcome, delivery?.outcome]) {
 		if (typeof code === "string" && Object.hasOwn(TRAIL_REFUSAL_CODES, code)) return TRAIL_REFUSAL_CODES[code]!;
 	}
 	const text = typeof refusal.error === "string" ? refusal.error : "";
@@ -399,6 +407,7 @@ const TRAIL_REFUSAL_WORDS: Record<TrailRefusalCause, string> = {
 	not_connected: "this Pi is no longer connected to the room. Run /devspec.remote reconnect if it should be",
 	room_moved_on: "the room has moved on to newer work",
 	not_saved: "DevSpec could not save its latest update. The next piece of work starts sending again",
+	needs_continuation: "DevSpec says this work continues an answered question, and Pi did not send it as that question's work",
 	unreadable: "DevSpec's reply did not confirm its latest update was saved",
 	refused: "DevSpec did not accept its latest update",
 };

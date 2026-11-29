@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextTrailDelayMs, parsePostSessionReceipt, TRAIL_MAX_GAP_MS, TRAIL_RETRY_FIRST_MS, TRAIL_TICK_MS, trailRetryDelayMs, TrailDeliveryState, trailRefusalNotice, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
+import { nextTrailDelayMs, parsePostSessionReceipt, TRAIL_MAX_GAP_MS, TRAIL_RETRY_FIRST_MS, TRAIL_TICK_MS, trailRefusalCause, trailRetryDelayMs, TrailDeliveryState, trailRefusalNotice, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 
 const expected = { connectionId: "connection", sessionId: "session", phase: "answer" };
 const envelope = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
@@ -85,13 +85,12 @@ test("only DevSpec refusing an update stops Activity, keeping its structured rea
 	assert.deepEqual(delivery.refusal, refusal, "kept unmodified (4e32d1a5)");
 	assert.equal(delivery.begin(Number.MAX_SAFE_INTEGER), false, "never resent after a refusal");
 	const notice = delivery.refusalNotice()!;
-	assert.match(notice, /^DevSpec remote: DevSpec did not store this work's latest Activity update, so Pi has stopped sending this work's steps\. DevSpec's reply: \{/);
-	assert.match(notice, /activity_attempt_closed/, "DevSpec's own reply follows, whole");
-	assert.doesNotMatch(notice, /dvsc_secret|Not replaying automatically/);
+	assert.equal(notice, "DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec had already closed this work, so its later steps have nowhere to go.");
+	assert.doesNotMatch(notice, /dvsc_secret|activity_attempt_closed|retryable|\{|Not replaying automatically/);
 	const malformed = new TrailDeliveryState();
 	malformed.begin(1);
 	malformed.refused("malformed");
-	assert.match(malformed.refusalNotice()!, /DevSpec's reply could not be read as a confirmation\.$/);
+	assert.equal(malformed.refusalNotice(), "DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec's reply did not confirm its latest update was saved.");
 	for (const reason of ["room_changed", "superseded"] as const) {
 		const left = new TrailDeliveryState();
 		left.begin(1);
@@ -110,7 +109,7 @@ test("steps filed under other work are explained in plain words; the ids stay in
 	delivery.refused("malformed", refusal);
 	const notice = delivery.refusalNotice()!;
 	assert.equal(notice, trailRefusalNotice(refusal));
-	assert.equal(notice, "DevSpec remote: DevSpec filed this work's latest Activity update under different work, so Pi has stopped sending this work's steps rather than mix them into that work's Activity.");
+	assert.equal(notice, "DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec filed its latest update under different work, and Pi will not mix this work's steps into that work's Activity.");
 	assert.doesNotMatch(notice, /attempt_mismatch|11111111|22222222|\{/);
 	assert.deepEqual(delivery.refusal, refusal);
 });
@@ -133,9 +132,31 @@ test("a stored update that refused some step numbers keeps the list and what Dev
 	assert.equal(delivery.stopped, false, "Activity carries on: the refused steps are renumbered and sent again");
 	assert.deepEqual(delivery.stepConflicts.map((conflict) => conflict.seqs), [[7, 9]]);
 	const notice = trailStepConflictNotice(delivery.stepConflicts[0]!);
-	assert.match(notice, /^DevSpec remote: DevSpec already holds different steps under 2 of this work's step numbers, so Pi gave those steps new numbers and is sending them again\. DevSpec's reply: /);
-	assert.match(notice, /"step_conflicts":\[7,9\]/);
-	assert.ok(notice.includes(note));
+	assert.equal(notice, "DevSpec remote: DevSpec already holds different steps under 2 of this work's step numbers, so Pi gave those steps new numbers and is sending them again.");
+	assert.equal(delivery.stepConflicts[0]!.detail.step_conflicts_note, note, "DevSpec's reply is kept, not printed");
+});
+
+test("every Activity refusal reads as what happened and what to do, never as DevSpec's ids or codes", () => {
+	const ids = { session_id: "33333333-3333-4333-8333-333333333333", connection_id: "44444444-4444-4444-8444-444444444444", attempt_id: "55555555-5555-4555-8555-555555555555" };
+	const cases: Array<[Record<string, unknown>, string, string]> = [
+		[{ ...ids, skipped: true, reason: "activity_attempt_closed", delivery: { status: "skipped", reason: "activity_attempt_closed", retryable: false } }, "work_closed", "DevSpec had already closed this work, so its later steps have nowhere to go"],
+		[{ ...ids, delivery: { status: "rejected", reason: "attempt_finalized" } }, "work_closed", "DevSpec had already closed this work, so its later steps have nowhere to go"],
+		[{ ...ids, skipped: true, reason: "activity_attempt_missing" }, "no_open_work", "DevSpec has no open record of this work to add steps to"],
+		[{ error: "phase='trail' requires an exact open activity attempt for this command segment." }, "no_open_work", "DevSpec has no open record of this work to add steps to"],
+		[{ ...ids, outcome: "connection_ended" }, "not_connected", "this Pi is no longer connected to the room. Run /devspec.remote reconnect if it should be"],
+		[{ error: "Missing required parameter: connection_id or session_id." }, "not_connected", "this Pi is no longer connected to the room. Run /devspec.remote reconnect if it should be"],
+		[{ ...ids, reason: "stale_generation" }, "room_moved_on", "the room has moved on to newer work"],
+		[{ error: "Your message was NOT stored (no_unanswered_dispatch). Refresh." }, "room_moved_on", "the room has moved on to newer work"],
+		[{ error: "Failed to store activity steps: merged remote projection trail events exceed cardinality limit" }, "not_saved", "DevSpec could not save its latest update. The next piece of work starts sending again"],
+		[{ ...ids, reason: "something_new" }, "refused", "DevSpec did not accept its latest update"],
+	];
+	for (const [refusal, cause, words] of cases) {
+		assert.equal(trailRefusalCause(refusal), cause, JSON.stringify(refusal));
+		const notice = trailRefusalNotice(refusal);
+		assert.equal(notice, `DevSpec remote: Pi has stopped sending this work's Activity steps: ${words}.`);
+		assert.doesNotMatch(notice, /[0-9a-f]{8}-[0-9a-f]{4}|_[a-z]+_|\{|phase=|cardinality/i, notice);
+	}
+	assert.equal(trailRefusalCause(undefined), "unreadable");
 });
 
 test("a trail update meant for a known attempt is acknowledged only on that attempt", () => {

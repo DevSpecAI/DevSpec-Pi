@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { afterEach, test } from "node:test";
 import { callDevspec, DevspecToolError, resetClientCache, setLaneClientFactoryForTests } from "../extensions/core/client.ts";
-import { extractPostSessionRefusal, parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
+import { extractPostSessionRefusal, parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
 import { TrailBuilder } from "../extensions/core/trail.ts";
 import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
@@ -59,7 +59,7 @@ function harness(call: (args: Record<string, unknown>) => Promise<unknown>) {
 		remoteRunActivityPolicy: () => ({ reportTranscript: true }),
 		nextTrailDelayMs: () => 0, isCommandTurnUnbound: (t: { commandTurnId?: string; commandMessageId?: string }) => !t.commandTurnId && !t.commandMessageId,
 		runSpeaks, wakeIsQuiet, isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS,
-		TRAIL_ATTEMPT_MISMATCH, trailStepConflictNotice, sourceLessAttempts: gate,
+		trailRefusalCause, trailStepConflictNotice, sourceLessAttempts: gate,
 		keepInteractionContinuationAlive: async () => true,
 		Date: { now: () => clock.now },
 		// A real timer can fire a millisecond before the wall clock reaches its due time.
@@ -311,8 +311,8 @@ test("after DevSpec refuses an update, nothing more is sent for that work, at se
 	assert.equal(await h.postSegmentAnswer(t, null, "run_end"), false);
 	assert.equal(h.requests.length, 1, "never resent after a refusal");
 	assert.equal(h.warnings.length, 1, "the refusal, said once, with its reason");
-	assert.match(h.warnings[0]!, /^DevSpec remote: DevSpec did not store this work's latest Activity update, so Pi has stopped sending this work's steps\. DevSpec's reply: /);
-	assert.match(h.warnings[0]!, /activity_attempt_closed/, "DevSpec's own reply, whole");
+	assert.equal(h.warnings[0], "DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec had already closed this work, so its later steps have nowhere to go.");
+	assert.equal(t.trailDelivery.refusal?.reason, "activity_attempt_closed", "DevSpec's own reply is kept whole, out of the terminal");
 });
 
 test("a failed local prompt is reported even when the answer stores successfully", async () => {
@@ -408,7 +408,7 @@ test("background work in a room sends its steps to its own attempt, naming no co
 	h.clock.now += 1;
 	h.trailTick(); await t.trailPostFence.drain();
 	assert.equal(t.trailDelivery.stopped, true);
-	assert.deepEqual(h.warnings, ["DevSpec remote: DevSpec filed this work's latest Activity update under different work, so Pi has stopped sending this work's steps rather than mix them into that work's Activity."]);
+	assert.deepEqual(h.warnings, ["DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec filed its latest update under different work, and Pi will not mix this work's steps into that work's Activity."]);
 	assert.deepEqual(t.trailDelivery.refusal, { reason: "attempt_mismatch", attempt_id: "command-attempt", expected_attempt_id: "check-attempt" });
 	const refused = h.logs.find(([event]) => event === "trail refused")?.[1] as Record<string, unknown>;
 	assert.equal(refused.attemptMismatch, true, "kept in the structured debug record");
@@ -481,9 +481,9 @@ test("steps DevSpec refused because their numbers were taken are not acknowledge
 	const [kept, taken] = seqs(h.requests[0]).map(([seq]) => seq as number);
 	assert.deepEqual(t.trailDelivery.stepConflicts.map((conflict) => conflict.seqs), [[taken]], "the list is kept");
 	assert.equal(h.warnings.length, 1);
-	assert.match(h.warnings[0]!, /^DevSpec remote: DevSpec already holds a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again\. DevSpec's reply: /);
-	assert.ok(h.warnings[0]!.includes(`"step_conflicts":[${taken}]`));
-	assert.ok(h.warnings[0]!.includes("Give every step in one piece of work its own number."));
+	assert.equal(h.warnings[0], "DevSpec remote: DevSpec already holds a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again.");
+	assert.deepEqual(t.trailDelivery.stepConflicts[0]!.detail.step_conflicts, [taken], "DevSpec's reply is kept, not printed");
+	assert.equal((h.logs.find(([event]) => event === "trail step conflicts")?.[1] as Record<string, unknown>).firstConflict, taken);
 	h.clock.now += 1;
 	h.trailTick(); await t.trailPostFence.drain();
 	const resent = seqs(h.requests[1]);
@@ -516,11 +516,13 @@ test("trailTick reads and surfaces full structured refusal details (attempt_id, 
 	h.trailTick();
 	await t.trailPostFence.drain();
 	assert.deepEqual(t.trailDelivery.refusal, structuredRefusal);
-	const surfaced = h.warnings.find(w => w.startsWith("DevSpec remote: DevSpec did not store this work's latest Activity update"));
-	assert.ok(surfaced, "trailTick must surface structured refusal details to the runtime");
-	assert.ok(surfaced.includes("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), "surfaced refusal must include attempt_id");
-	assert.ok(surfaced.includes("attempt_finalized"), "surfaced refusal must include reason");
-	assert.ok(surfaced.includes("\"retryable\":false"), "surfaced refusal must include retryable");
+	// The terminal says what the refusal means; the reply itself is kept whole, and
+	// the debug record says which kind of refusal it was (4e32d1a5, 84dae49d).
+	assert.deepEqual(h.warnings, ["DevSpec remote: Pi has stopped sending this work's Activity steps: DevSpec had already closed this work, so its later steps have nowhere to go."]);
+	assert.doesNotMatch(h.warnings[0]!, /aaaaaaaa-bbbb|attempt_finalized|retryable|session|connection/);
+	const refused = h.logs.find(([event]) => event === "trail refused")?.[1] as Record<string, unknown>;
+	assert.equal(refused.workClosed, true);
+	assert.equal(refused.rejected, true);
 });
 
 test("postSegmentAnswer surfaces full structured refusal details on answer and local_prompt posts (4e32d1a5)", async () => {

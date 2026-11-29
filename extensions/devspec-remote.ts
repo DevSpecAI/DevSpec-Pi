@@ -103,7 +103,7 @@ import {
 import { unwrapMcpResult } from "./core/result.ts";
 import { bondedRemoteAction, namedSessionFromRemoteArg } from "./core/remote-session-arg.ts";
 import { shapeTranscript } from "./core/attach-context.ts";
-import { extractPostSessionRefusal, nextTrailDelayMs, parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TRAIL_TICK_MS, TrailDeliveryState, trailStepConflictNotice, type PostSessionRefusal, type TrailStepConflicts, type TrailStopStatus } from "./core/post-session-receipt.ts";
+import { extractPostSessionRefusal, nextTrailDelayMs, parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TRAIL_TICK_MS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice, type PostSessionRefusal, type TrailStepConflicts, type TrailStopStatus } from "./core/post-session-receipt.ts";
 import { SourceLessAttemptGate } from "./core/source-less-attempts.ts";
 import { extractAssistantParts, extractText, TrailBuilder, type TrailUpdate } from "./core/trail.ts";
 import { SubagentFleetClient, type SubagentFleetSnapshot } from "./core/subagent-fleet.ts";
@@ -1504,8 +1504,8 @@ type TrailSendOutcome = "stored" | "nothing" | "busy" | "in_transit" | "refused"
  * - Stored: they are acknowledged, and a step that changed again meanwhile
  *   stays owed. Steps the receipt lists in `step_conflicts` were not stored
  *   (their numbers belong to other steps in this work): they are not
- *   acknowledged, they get new numbers and go again, and DevSpec's reply is
- *   kept and shown.
+ *   acknowledged, they get new numbers and go again; DevSpec's reply is kept
+ *   and what happened is said in plain words.
  * - Failed in transit (a timeout, a connection error, a lost response: no
  *   answer from DevSpec at all): nothing is acknowledged, so the same steps go
  *   again after `trailRetryDelayMs`; a resend is safe because DevSpec replaces a
@@ -1554,7 +1554,7 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 		delivery.stored(conflicts);
 		if (conflicts) {
 			const renumbered = trail.renumber(conflicts.seqs);
-			debug("trail step conflicts", { conflicts: conflicts.seqs.length, renumbered });
+			debug("trail step conflicts", { conflicts: conflicts.seqs.length, renumbered, firstConflict: conflicts.seqs[0] });
 			const notice = trailStepConflictNotice(conflicts);
 			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
 			else console.error(notice);
@@ -1563,8 +1563,11 @@ async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSe
 	}
 	if (refusedStatus) {
 		delivery.refused(refusedStatus, refusal);
+		const cause = trailRefusalCause(refusal);
 		debug("trail refused", { skipped: refusedStatus === "skipped", rejected: refusedStatus === "rejected", malformed: refusedStatus === "malformed",
-			attemptMismatch: refusal?.reason === TRAIL_ATTEMPT_MISMATCH, owedSteps: trail.unacknowledgedCount });
+			attemptMismatch: cause === "filed_elsewhere", workClosed: cause === "work_closed", noOpenWork: cause === "no_open_work",
+			notConnected: cause === "not_connected", roomMovedOn: cause === "room_moved_on", notSaved: cause === "not_saved",
+			owedSteps: trail.unacknowledgedCount });
 		const notice = delivery.refusalNotice();
 		if (notice) {
 			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");

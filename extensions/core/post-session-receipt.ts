@@ -317,7 +317,7 @@ export class TrailDeliveryState {
 		this.stop ??= { local: reason };
 	}
 
-	/** The terminal notice for a refusal: what happened in plain words, then DevSpec's own reply whole. */
+	/** The terminal notice for a refusal, in plain words; DevSpec's reply itself stays in `refusal`. */
 	refusalNotice(): string | null {
 		if (!this.stop || !("status" in this.stop)) return null;
 		return trailRefusalNotice(this.stop.refusal);
@@ -325,25 +325,103 @@ export class TrailDeliveryState {
 }
 
 /**
- * What the person reads in the terminal when Activity for a piece of work stops
- * on a refusal. When Pi itself found the update filed under other work, the
- * ids stay in the kept refusal and the debug log; the words say what happened.
- * When DevSpec refused, its reply follows the sentence whole, credentials
- * stripped (requirement 4e32d1a5).
+ * What a refused Activity update means for the person, read from DevSpec's
+ * structured reply (its reason, delivery reason or outcome code, or the text of
+ * a refusal that carries only text). The reply itself is kept whole on
+ * TrailDeliveryState.refusal (requirement 4e32d1a5); the terminal says what it
+ * means, never its ids or codes (requirement 84dae49d).
  */
-export function trailRefusalNotice(refusal: PostSessionRefusal | undefined): string {
-	if (refusal?.reason === TRAIL_ATTEMPT_MISMATCH) {
-		return "DevSpec remote: DevSpec filed this work's latest Activity update under different work, so Pi has stopped sending this work's steps rather than mix them into that work's Activity.";
+export type TrailRefusalCause =
+	/** Pi found DevSpec had filed the update under other work. */
+	| "filed_elsewhere"
+	/** DevSpec had already closed the work the update was for. */
+	| "work_closed"
+	/** DevSpec holds no open record of the work. */
+	| "no_open_work"
+	/** This Pi's connection is no longer attached to the room. */
+	| "not_connected"
+	/** The room moved on to newer work. */
+	| "room_moved_on"
+	/** DevSpec accepted the update but could not save it. */
+	| "not_saved"
+	/** DevSpec answered, but not with anything Pi can read as a confirmation. */
+	| "unreadable"
+	/** Any other refusal. */
+	| "refused";
+
+const TRAIL_REFUSAL_CODES: Record<string, TrailRefusalCause> = {
+	activity_attempt_closed: "work_closed",
+	attempt_finalized: "work_closed",
+	already_finalized: "work_closed",
+	finalized: "work_closed",
+	activity_attempt_missing: "no_open_work",
+	no_open_attempt: "no_open_work",
+	stale_attempt: "no_open_work",
+	connection_missing: "not_connected",
+	connection_ended: "not_connected",
+	connection_identity_mismatch: "not_connected",
+	not_attached: "not_connected",
+	stale_generation: "room_moved_on",
+	stale_pointer: "room_moved_on",
+	no_unanswered_dispatch: "room_moved_on",
+	conflict: "room_moved_on",
+};
+
+/** Text-only refusals DevSpec sends for a trail update, by what they mean. */
+const TRAIL_REFUSAL_TEXTS: Array<[RegExp, TrailRefusalCause]> = [
+	[/requires an exact open activity attempt/i, "no_open_work"],
+	[/Missing required parameter: connection_id or session_id|not attached/i, "not_connected"],
+	[/Failed to (?:write work trail|store activity steps)/i, "not_saved"],
+	[/NOT stored \((\w+)\)/, "refused"],
+];
+
+export function trailRefusalCause(refusal: PostSessionRefusal | undefined): TrailRefusalCause {
+	if (!refusal) return "unreadable";
+	if (refusal.reason === TRAIL_ATTEMPT_MISMATCH) return "filed_elsewhere";
+	const delivery = record(refusal.delivery);
+	for (const code of [refusal.reason, delivery?.reason, refusal.outcome, delivery?.outcome]) {
+		if (typeof code === "string" && Object.hasOwn(TRAIL_REFUSAL_CODES, code)) return TRAIL_REFUSAL_CODES[code]!;
 	}
-	const lead = "DevSpec remote: DevSpec did not store this work's latest Activity update, so Pi has stopped sending this work's steps.";
-	return refusal ? `${lead} DevSpec's reply: ${JSON.stringify(redactRefusalCredentials(refusal))}` : `${lead} DevSpec's reply could not be read as a confirmation.`;
+	const text = typeof refusal.error === "string" ? refusal.error : "";
+	for (const [pattern, cause] of TRAIL_REFUSAL_TEXTS) {
+		const match = pattern.exec(text);
+		if (!match) continue;
+		const code = match[1];
+		return code && Object.hasOwn(TRAIL_REFUSAL_CODES, code) ? TRAIL_REFUSAL_CODES[code]! : cause;
+	}
+	return "refused";
 }
 
-/** The terminal notice when a stored update left some steps unstored because their numbers were taken. */
+const TRAIL_REFUSAL_WORDS: Record<TrailRefusalCause, string> = {
+	filed_elsewhere: "DevSpec filed its latest update under different work, and Pi will not mix this work's steps into that work's Activity",
+	work_closed: "DevSpec had already closed this work, so its later steps have nowhere to go",
+	no_open_work: "DevSpec has no open record of this work to add steps to",
+	not_connected: "this Pi is no longer connected to the room. Run /devspec.remote reconnect if it should be",
+	room_moved_on: "the room has moved on to newer work",
+	not_saved: "DevSpec could not save its latest update. The next piece of work starts sending again",
+	unreadable: "DevSpec's reply did not confirm its latest update was saved",
+	refused: "DevSpec did not accept its latest update",
+};
+
+/**
+ * What the person reads in the terminal when Activity for a piece of work stops
+ * on a refusal: what happened and, where there is one, what they can do, in
+ * plain words. DevSpec's reply stays whole in the kept refusal, and the debug
+ * log records which kind of refusal it was.
+ */
+export function trailRefusalNotice(refusal: PostSessionRefusal | undefined): string {
+	return `DevSpec remote: Pi has stopped sending this work's Activity steps: ${TRAIL_REFUSAL_WORDS[trailRefusalCause(refusal)]}.`;
+}
+
+/**
+ * The terminal notice when a stored update left some steps unstored because
+ * their numbers were taken. The numbers and DevSpec's reply stay in
+ * TrailDeliveryState.stepConflicts.
+ */
 export function trailStepConflictNotice(conflicts: TrailStepConflicts): string {
 	const count = conflicts.seqs.length;
 	const what = count === 1
 		? "a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again"
 		: `different steps under ${count} of this work's step numbers, so Pi gave those steps new numbers and is sending them again`;
-	return `DevSpec remote: DevSpec already holds ${what}. DevSpec's reply: ${JSON.stringify(redactRefusalCredentials(conflicts.detail))}`;
+	return `DevSpec remote: DevSpec already holds ${what}.`;
 }

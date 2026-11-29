@@ -7,7 +7,7 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 import { TrailPostFence } from "../extensions/core/question-receipt-lifecycle.ts";
 import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
 import { runSpeaks, wakeIsQuiet } from "../extensions/core/run-voice.ts";
@@ -60,7 +60,7 @@ function harness(options: { refuse?: string; customRefusal?: Record<string, unkn
 			other.push("postToSession"); return true;
 		},
 		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, runSpeaks, wakeIsQuiet,
-		sourceLessAttempts: gate, TRAIL_ATTEMPT_MISMATCH, trailStepConflictNotice,
+		sourceLessAttempts: gate, trailRefusalCause, trailStepConflictNotice,
 		nextTrailDelayMs: () => 0, keepInteractionContinuationAlive: async () => true, setTimeout,
 		callDevspec: async (_token: string, name: string, args: Record<string, unknown>, opts?: { beforeSend?: () => void }) => {
 			opts?.beforeSend?.();

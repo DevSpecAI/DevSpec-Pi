@@ -13,7 +13,7 @@ import { AssistantSpeechSource, AssistantSpeechQueue, assistantSpeechWithinBudge
 import { TurnTracker, shouldSplitSpeech, isClosedAnswer } from "../extensions/core/turn-lifecycle.ts";
 import { extractAssistantParts, TrailBuilder } from "../extensions/core/trail.ts";
 import { unwrapMcpResult } from "../extensions/core/result.ts";
-import { parsePostSessionReceipt, TRAIL_ATTEMPT_MISMATCH, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
+import { parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice } from "../extensions/core/post-session-receipt.ts";
 import { TrailPostFence } from "../extensions/core/question-receipt-lifecycle.ts";
 import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
 import { isNonChatWorkSubject, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS } from "../extensions/core/work-subject.ts";
@@ -140,7 +140,7 @@ function harness(turn: Record<string, unknown>, options: { notice?: "stored" | "
 		planSettle() { return { kind: "none" }; }, isCommandTurnUnbound: () => true, interactionIdentity: () => undefined,
 		nextTrailDelayMs: () => 0, commandTurnBindings: { forgetByCommand() {} }, activeCommandStyles: new Map(), noteCommandTurnClosed() {},
 		isNonChatWorkSubject, TRAIL_CLOSING_ATTEMPTS, TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, keepInteractionContinuationAlive: async () => true, setTimeout,
-		sourceLessAttempts: gate, TRAIL_ATTEMPT_MISMATCH, trailStepConflictNotice,
+		sourceLessAttempts: gate, trailRefusalCause, trailStepConflictNotice,
 		postToSession: async (message: string, opts: Record<string, unknown>) => { room.push({ message, opts }); return true; },
 		callDevspec: async (_token: string, name: string, args: Record<string, unknown>, opts: { beforeSend?: () => void }) => {
 			opts.beforeSend?.();

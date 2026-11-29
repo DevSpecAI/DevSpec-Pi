@@ -1487,8 +1487,7 @@ test("a step DevSpec refuses for a taken number is renumbered and lands, with De
 	assertBackgroundActivity(updates[1]!, ["read"]);
 	assert.ok(srv.calls.indexOf(updates[1]!) < srv.calls.indexOf(srv.callsOf("report_complete")[0]!), "landed before the work closed");
 	assert.equal(pi.warnings.length, 1);
-	assert.match(pi.warnings[0]!, /^DevSpec remote: DevSpec already holds a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again\. DevSpec's reply: /);
-	assert.ok(pi.warnings[0]!.includes(`"step_conflicts":[${refused![0]}]`));
+	assert.equal(pi.warnings[0], "DevSpec remote: DevSpec already holds a different step under one of this work's step numbers, so Pi gave that step a new number and is sending it again.", "what happened, in plain words; the numbers stay out of the terminal");
 });
 
 test("a check job whose pickup opened no attempt in a room sends nothing and counts its steps in the terminal", async () => {

@@ -2,14 +2,14 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: 3686f645e451f73509070b3bb577cdefd328a4925a048a144ff6cb7bcb2e100a
- * Description fingerprint: 3d37ca2d5990b7395de7929a26c93c8bd2eb4929000026b895ebff1a5d46d9fc
- * Regenerated: 2026-11-29T00:12:38.620Z
+ * Schema fingerprint: d9c1ca43fafebdc809eb786edf1dd3a83e91e6fbeb448f41724d68631fcd0e73
+ * Description fingerprint: 5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246
+ * Regenerated: 2026-11-29T11:13:30.132Z
  */
-export const MCP_CATALOG_FINGERPRINT = "3686f645e451f73509070b3bb577cdefd328a4925a048a144ff6cb7bcb2e100a";
-export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "3d37ca2d5990b7395de7929a26c93c8bd2eb4929000026b895ebff1a5d46d9fc";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-29T00:12:38.621Z";
-export const TOOL_CATALOG_VERSION = "4371ed6b40d8060fbbae56d0424edd3d80a0b4ecc8b8df2bbddb0c67fb838ed8";
+export const MCP_CATALOG_FINGERPRINT = "d9c1ca43fafebdc809eb786edf1dd3a83e91e6fbeb448f41724d68631fcd0e73";
+export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-29T11:13:30.132Z";
+export const TOOL_CATALOG_VERSION = "5aaaa2f8a1ba30bcb8a56aeec8c42d1daa55c468324c57e6daa06e0f175e0ead";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "add_commit_reference",
@@ -404,8 +404,8 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "record_dependency_review",
 		"name": "record dependency review",
-		"description": "Record your review of a Dependabot or Renovate update on its pull request, and with it the green light for the commit you reviewed. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found is kept on the pull request instead. Call it only after you have read the release notes for every version the update skips, checked changed requirements, and run the project's checks on the update, and say in findings what you read, what you ran and what came back. While the project's dependency review runs by itself for someone, DevSpec's check on the pull request waits for this record and clears once it is made; with merge_when_cleared the pull request then merges once everything else required has passed. The record covers one commit: after any push, review again and record again. Refused, with the reason and nothing recorded, when the pull request is not open, was not opened by Dependabot's or Renovate's own GitHub App, is no longer at head_sha, or changes more than dependency files (manifests, lockfiles, and version pins in workflow or container files): such a pull request is checked like any other change and its commits need a task. The one pull request of your own it accepts is one you opened to carry a bot's update unchanged into the tracking branch because the bot's own could not be retargeted: pass carries_pull_request_number, and DevSpec compares the two changes and records the review only when they are identical, so a copy with anything added still needs a task. An update you are holding back is not recorded here: record why on its dependency with record_inventory_entry or revise_inventory_entry.",
-		"intent": "record dependency review green light dependabot renovate pull request update release notes compatibility"
+		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\"`) after a merged `runtime` dependency update deploys to the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks the merged update as in-flight for live post-deploy verification once the tracking-branch deployment completes, holding production release readiness on two-branch projects while pending or failing. On a live post-deploy check, pass `post_deploy_verdict` (`\"passed\"` or `\"failed\"`) with concrete live verification evidence in `post_deploy_findings` (or `findings`); when `post_deploy_verdict` is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline.",
+		"intent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks rollback"
 	},
 	{
 		"id": "record_duplicate_nonmatch",
@@ -9626,8 +9626,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "record_dependency_review",
 		"label": "DevSpec: Record Dependency Review",
-		"description": "Record your review of a Dependabot or Renovate update on its pull request, and with it the green light for the commit you reviewed. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found is kept on the pull request instead. Call it only after you have read the release notes for every version the update skips, checked changed requirements, and run the project's checks on the update, and say in findings what you read, what you ran and what came back. While the project's dependency review runs by itself for someone, DevSpec's check on the pull request waits for this record and clears once it is made; with merge_when_cleared the pull request then merges once everything else required has passed. The record covers one commit: after any push, review again and record again. Refused, with the reason and nothing recorded, when the pull request is not open, was not opened by Dependabot's or Renovate's own GitHub App, is no longer at head_sha, or changes more than dependency files (manifests, lockfiles, and version pins in workflow or container files): such a pull request is checked like any other change and its commits need a task. The one pull request of your own it accepts is one you opened to carry a bot's update unchanged into the tracking branch because the bot's own could not be retargeted: pass carries_pull_request_number, and DevSpec compares the two changes and records the review only when they are identical, so a copy with anything added still needs a task. An update you are holding back is not recorded here: record why on its dependency with record_inventory_entry or revise_inventory_entry.",
-		"searchIntent": "record dependency review green light dependabot renovate pull request update release notes compatibility",
+		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\"`) after a merged `runtime` dependency update deploys to the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks the merged update as in-flight for live post-deploy verification once the tracking-branch deployment completes, holding production release readiness on two-branch projects while pending or failing. On a live post-deploy check, pass `post_deploy_verdict` (`\"passed\"` or `\"failed\"`) with concrete live verification evidence in `post_deploy_findings` (or `findings`); when `post_deploy_verdict` is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline.",
+		"searchIntent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks rollback",
 		"modelInputSchema": {
 			"type": "object",
 			"properties": {
@@ -9645,7 +9645,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "The pull request number on the provider. Either this or pull_request_id is required. If the number exists in more than one tracked repository, the call is refused and names them: add repo. Omitted: pull_request_id is used."
+					"description": "The pull request number on the provider. Either this, pull_request_id, or review_id is required. If the number exists in more than one tracked repository, the call is refused and names them: add repo. Omitted: pull_request_id or review_id is used."
 				},
 				"repo": {
 					"type": "string",
@@ -9655,19 +9655,56 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"description": "DevSpec's pull request UUID, as get_pull_request returns it. Takes precedence over number. Omitted: number is used."
 				},
+				"review_id": {
+					"type": "string",
+					"description": "For a live post-deploy check (`post_deploy_verdict`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
+				},
 				"head_sha": {
 					"type": "string",
 					"pattern": "^[0-9a-fA-F]{40}$",
-					"description": "The full 40-character commit you reviewed: the pull request's head when you ran your checks (`gh pr view <number> --json headRefOid`). The call is refused when the pull request is no longer at this commit."
+					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict."
 				},
 				"findings": {
 					"type": "string",
 					"minLength": 1,
-					"description": "What you found, in plain words, as Markdown: which release notes you read and for which versions, any breaking change or deprecation and whether it touches this project, changed requirements, and which of the project's checks you ran with their results. It is kept on the pull request and shown to people."
+					"description": "What you found, in plain words, as Markdown: on a pre-merge review, which release notes you read and for which versions, any breaking change or deprecation and whether it touches this project, changed requirements, and which of the project's checks you ran with their results; on a post-deploy check, the concrete live verification checks you ran and what you observed on the deployed environment."
+				},
+				"runtime_scope": {
+					"type": "string",
+					"enum": [
+						"build_only",
+						"runtime"
+					],
+					"description": "Required on a pre-merge review. Whether this dependency touches only build/test/CI/lint tooling ('build_only') or customer-reachable runtime/production code ('runtime'). A 'build_only' update is marked landed and verified immediately on merge; a 'runtime' update triggers live post-deploy verification once the tracking-branch deployment completes."
+				},
+				"affected_areas": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Required on a pre-merge review: non-empty list of project areas or build pipeline stages touched by this dependency update (e.g. ['Next.js App Router & middleware', 'SSR rendering'] or ['TypeScript bundler (esbuild)'])."
+				},
+				"potential_risks": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Required on a pre-merge review: list of plausible failure modes if the update misbehaves (must be non-empty whenever runtime_scope is 'runtime'; may be [] when runtime_scope is 'build_only')."
+				},
+				"post_deploy_checks": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime'; optional or [] when runtime_scope is 'build_only')."
 				},
 				"merge_when_cleared": {
 					"type": "boolean",
-					"description": "true switches on DevSpec's Merge when cleared for this pull request in the same call, so it merges once DevSpec's check and every other required check have passed on this commit; false switches it off. Omitted: left as it is."
+					"description": "true switches on DevSpec's Merge when cleared for this pull request (or for rollback_pull_request_number when post_deploy_verdict is 'failed') in the same call; false switches it off. Omitted: left as it is."
 				},
 				"carries_pull_request_number": {
 					"anyOf": [
@@ -9679,7 +9716,82 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "Only on a pull request you opened to carry a bot's update unchanged: the number of the Dependabot or Renovate pull request, in the same repository, whose change it carries. DevSpec compares the two: every file must be a dependency file, and every manifest or version pin must change the same lines in both (lockfiles may differ, including lockfile-only updates touching the same lockfiles). Identical: the review is recorded and the pull request needs no task. Anything else is refused naming the files. Omitted: the pull request must be the bot's own."
+					"description": "On a pull request you opened into the tracking branch to carry a bot's update unchanged (or with a regenerated coupled lockfile or coupled companion pins): the number of the Dependabot or Renovate pull request, in the same repository, whose change it carries."
+				},
+				"carries_pull_request_numbers": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"anyOf": [
+							{
+								"type": "integer"
+							},
+							{
+								"type": "string",
+								"pattern": "^#?\\d+$"
+							}
+						]
+					},
+					"description": "When combining two or more coupled Dependabot or Renovate pull requests into one tracking-branch pull request without changing project application code: the numbers of the bot pull requests carried."
+				},
+				"coupled_dependency_only": {
+					"type": "boolean",
+					"description": "Set true on an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code."
+				},
+				"package_name": {
+					"type": "string",
+					"description": "Optional package name override when recording a review on a standalone coupled lockfile or multi-pin pull request."
+				},
+				"ecosystem": {
+					"type": "string",
+					"description": "Optional ecosystem override (e.g. 'npm', 'pip', 'go', 'docker', 'github-actions')."
+				},
+				"from_version": {
+					"type": "string",
+					"description": "Optional previous version of the dependency before this update."
+				},
+				"to_version": {
+					"type": "string",
+					"description": "Optional new version of the dependency in this update."
+				},
+				"post_deploy_verdict": {
+					"type": "string",
+					"enum": [
+						"passed",
+						"failed"
+					],
+					"description": "When recording the live post-deploy check outcome for a merged runtime dependency update: 'passed' (marks the update verified_on_live and clears the release-readiness hold) or 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry with the complete rollback timeline)."
+				},
+				"post_deploy_findings": {
+					"type": "string",
+					"minLength": 1,
+					"description": "When recording a post-deploy check outcome (`post_deploy_verdict`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when `post_deploy_verdict` is 'failed'). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); a 'passed' verdict has no limit."
+				},
+				"rollback_pull_request_number": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "string",
+							"pattern": "^#?\\d+$"
+						}
+					],
+					"description": "When `post_deploy_verdict` is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
+				},
+				"held_back_reason": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
+				},
+				"blocker_kind": {
+					"type": "string",
+					"enum": [
+						"external_upstream",
+						"local_lockfile",
+						"code_adaptation",
+						"coordinated_rollout"
+					],
+					"description": "When `post_deploy_verdict` is 'failed': optional causal blocker classification for the resulting Held back entry."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -9701,11 +9813,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"description": "The work_claim_ref claim_work_item returned, on a write that work produced; it stays valid for writes about its own item after record_implementation. Omitted: DevSpec works out who asked from your connection.",
 					"type": "string"
 				}
-			},
-			"required": [
-				"head_sha",
-				"findings"
-			]
+			}
 		},
 		"inputSchema": {
 			"type": "object",
@@ -9724,7 +9832,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "The pull request number on the provider. Either this or pull_request_id is required. If the number exists in more than one tracked repository, the call is refused and names them: add repo. Omitted: pull_request_id is used."
+					"description": "The pull request number on the provider. Either this, pull_request_id, or review_id is required. If the number exists in more than one tracked repository, the call is refused and names them: add repo. Omitted: pull_request_id or review_id is used."
 				},
 				"repo": {
 					"type": "string",
@@ -9734,19 +9842,56 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"description": "DevSpec's pull request UUID, as get_pull_request returns it. Takes precedence over number. Omitted: number is used."
 				},
+				"review_id": {
+					"type": "string",
+					"description": "For a live post-deploy check (`post_deploy_verdict`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
+				},
 				"head_sha": {
 					"type": "string",
 					"pattern": "^[0-9a-fA-F]{40}$",
-					"description": "The full 40-character commit you reviewed: the pull request's head when you ran your checks (`gh pr view <number> --json headRefOid`). The call is refused when the pull request is no longer at this commit."
+					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict."
 				},
 				"findings": {
 					"type": "string",
 					"minLength": 1,
-					"description": "What you found, in plain words, as Markdown: which release notes you read and for which versions, any breaking change or deprecation and whether it touches this project, changed requirements, and which of the project's checks you ran with their results. It is kept on the pull request and shown to people."
+					"description": "What you found, in plain words, as Markdown: on a pre-merge review, which release notes you read and for which versions, any breaking change or deprecation and whether it touches this project, changed requirements, and which of the project's checks you ran with their results; on a post-deploy check, the concrete live verification checks you ran and what you observed on the deployed environment."
+				},
+				"runtime_scope": {
+					"type": "string",
+					"enum": [
+						"build_only",
+						"runtime"
+					],
+					"description": "Required on a pre-merge review. Whether this dependency touches only build/test/CI/lint tooling ('build_only') or customer-reachable runtime/production code ('runtime'). A 'build_only' update is marked landed and verified immediately on merge; a 'runtime' update triggers live post-deploy verification once the tracking-branch deployment completes."
+				},
+				"affected_areas": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Required on a pre-merge review: non-empty list of project areas or build pipeline stages touched by this dependency update (e.g. ['Next.js App Router & middleware', 'SSR rendering'] or ['TypeScript bundler (esbuild)'])."
+				},
+				"potential_risks": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Required on a pre-merge review: list of plausible failure modes if the update misbehaves (must be non-empty whenever runtime_scope is 'runtime'; may be [] when runtime_scope is 'build_only')."
+				},
+				"post_deploy_checks": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime'; optional or [] when runtime_scope is 'build_only')."
 				},
 				"merge_when_cleared": {
 					"type": "boolean",
-					"description": "true switches on DevSpec's Merge when cleared for this pull request in the same call, so it merges once DevSpec's check and every other required check have passed on this commit; false switches it off. Omitted: left as it is."
+					"description": "true switches on DevSpec's Merge when cleared for this pull request (or for rollback_pull_request_number when post_deploy_verdict is 'failed') in the same call; false switches it off. Omitted: left as it is."
 				},
 				"carries_pull_request_number": {
 					"anyOf": [
@@ -9758,7 +9903,82 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "Only on a pull request you opened to carry a bot's update unchanged: the number of the Dependabot or Renovate pull request, in the same repository, whose change it carries. DevSpec compares the two: every file must be a dependency file, and every manifest or version pin must change the same lines in both (lockfiles may differ, including lockfile-only updates touching the same lockfiles). Identical: the review is recorded and the pull request needs no task. Anything else is refused naming the files. Omitted: the pull request must be the bot's own."
+					"description": "On a pull request you opened into the tracking branch to carry a bot's update unchanged (or with a regenerated coupled lockfile or coupled companion pins): the number of the Dependabot or Renovate pull request, in the same repository, whose change it carries."
+				},
+				"carries_pull_request_numbers": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"anyOf": [
+							{
+								"type": "integer"
+							},
+							{
+								"type": "string",
+								"pattern": "^#?\\d+$"
+							}
+						]
+					},
+					"description": "When combining two or more coupled Dependabot or Renovate pull requests into one tracking-branch pull request without changing project application code: the numbers of the bot pull requests carried."
+				},
+				"coupled_dependency_only": {
+					"type": "boolean",
+					"description": "Set true on an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code."
+				},
+				"package_name": {
+					"type": "string",
+					"description": "Optional package name override when recording a review on a standalone coupled lockfile or multi-pin pull request."
+				},
+				"ecosystem": {
+					"type": "string",
+					"description": "Optional ecosystem override (e.g. 'npm', 'pip', 'go', 'docker', 'github-actions')."
+				},
+				"from_version": {
+					"type": "string",
+					"description": "Optional previous version of the dependency before this update."
+				},
+				"to_version": {
+					"type": "string",
+					"description": "Optional new version of the dependency in this update."
+				},
+				"post_deploy_verdict": {
+					"type": "string",
+					"enum": [
+						"passed",
+						"failed"
+					],
+					"description": "When recording the live post-deploy check outcome for a merged runtime dependency update: 'passed' (marks the update verified_on_live and clears the release-readiness hold) or 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry with the complete rollback timeline)."
+				},
+				"post_deploy_findings": {
+					"type": "string",
+					"minLength": 1,
+					"description": "When recording a post-deploy check outcome (`post_deploy_verdict`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when `post_deploy_verdict` is 'failed'). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); a 'passed' verdict has no limit."
+				},
+				"rollback_pull_request_number": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "string",
+							"pattern": "^#?\\d+$"
+						}
+					],
+					"description": "When `post_deploy_verdict` is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
+				},
+				"held_back_reason": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
+				},
+				"blocker_kind": {
+					"type": "string",
+					"enum": [
+						"external_upstream",
+						"local_lockfile",
+						"code_adaptation",
+						"coordinated_rollout"
+					],
+					"description": "When `post_deploy_verdict` is 'failed': optional causal blocker classification for the resulting Held back entry."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -9785,11 +10005,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"description": "The work_claim_ref claim_work_item returned, on a write that work produced; it stays valid for writes about its own item after record_implementation. Omitted: DevSpec works out who asked from your connection.",
 					"type": "string"
 				}
-			},
-			"required": [
-				"head_sha",
-				"findings"
-			]
+			}
 		},
 		"kind": "model"
 	},
@@ -14054,6 +14270,157 @@ export const MCP_CATALOG: CatalogEntry[] = [
 								]
 							},
 							"description": "What would change the judgement: at least one condition. On a change, the whole list replaces the old one."
+						},
+						"blocker_kind": {
+							"anyOf": [
+								{
+									"type": "string",
+									"enum": [
+										"external_upstream",
+										"local_lockfile",
+										"code_adaptation",
+										"coordinated_rollout"
+									]
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+						},
+						"blocked_by_entry_id": {
+							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_package": {
+							"description": "held_back only: the package name of the root blocker that holds this update back.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_task_id": {
+							"description": "held_back only: the task UUID of the dependency-migration or coordinated-rollout task that blocks this update.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"knock_on_label": {
+							"description": "held_back only: a short plain-English label explaining the causal knock-on relationship (for example, \"Coupled with @prisma/client in root package-lock.json\" or \"Requires Next 16 migration task\").",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"rollback": {
+							"anyOf": [
+								{
+									"type": "object",
+									"properties": {
+										"review_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"pull_request_number": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"head_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merge_commit_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merged_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployed_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployment_event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"failed_at": {
+											"type": "string"
+										},
+										"failure_findings": {
+											"type": "string"
+										},
+										"affected_areas": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"expected_risks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"post_deploy_checks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"incident_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"rollback_pull_request_number": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"exclusiveMinimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"rolled_back_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"pull_request_number",
+										"failed_at",
+										"failure_findings"
+									],
+									"additionalProperties": false
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: structured post-deploy live check failure and rollback timeline when a merged runtime dependency update failed live verification and was reverted."
 						}
 					},
 					"required": [
@@ -14399,6 +14766,157 @@ export const MCP_CATALOG: CatalogEntry[] = [
 								]
 							},
 							"description": "What would change the judgement: at least one condition. On a change, the whole list replaces the old one."
+						},
+						"blocker_kind": {
+							"anyOf": [
+								{
+									"type": "string",
+									"enum": [
+										"external_upstream",
+										"local_lockfile",
+										"code_adaptation",
+										"coordinated_rollout"
+									]
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+						},
+						"blocked_by_entry_id": {
+							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_package": {
+							"description": "held_back only: the package name of the root blocker that holds this update back.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_task_id": {
+							"description": "held_back only: the task UUID of the dependency-migration or coordinated-rollout task that blocks this update.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"knock_on_label": {
+							"description": "held_back only: a short plain-English label explaining the causal knock-on relationship (for example, \"Coupled with @prisma/client in root package-lock.json\" or \"Requires Next 16 migration task\").",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"rollback": {
+							"anyOf": [
+								{
+									"type": "object",
+									"properties": {
+										"review_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"pull_request_number": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"head_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merge_commit_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merged_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployed_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployment_event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"failed_at": {
+											"type": "string"
+										},
+										"failure_findings": {
+											"type": "string"
+										},
+										"affected_areas": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"expected_risks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"post_deploy_checks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"incident_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"rollback_pull_request_number": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"exclusiveMinimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"rolled_back_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"pull_request_number",
+										"failed_at",
+										"failure_findings"
+									],
+									"additionalProperties": false
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: structured post-deploy live check failure and rollback timeline when a merged runtime dependency update failed live verification and was reverted."
 						}
 					},
 					"required": [
@@ -14784,6 +15302,157 @@ export const MCP_CATALOG: CatalogEntry[] = [
 								]
 							},
 							"description": "What would change the judgement: at least one condition. On a change, the whole list replaces the old one."
+						},
+						"blocker_kind": {
+							"anyOf": [
+								{
+									"type": "string",
+									"enum": [
+										"external_upstream",
+										"local_lockfile",
+										"code_adaptation",
+										"coordinated_rollout"
+									]
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+						},
+						"blocked_by_entry_id": {
+							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_package": {
+							"description": "held_back only: the package name of the root blocker that holds this update back.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_task_id": {
+							"description": "held_back only: the task UUID of the dependency-migration or coordinated-rollout task that blocks this update.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"knock_on_label": {
+							"description": "held_back only: a short plain-English label explaining the causal knock-on relationship (for example, \"Coupled with @prisma/client in root package-lock.json\" or \"Requires Next 16 migration task\").",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"rollback": {
+							"anyOf": [
+								{
+									"type": "object",
+									"properties": {
+										"review_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"pull_request_number": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"head_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merge_commit_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merged_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployed_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployment_event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"failed_at": {
+											"type": "string"
+										},
+										"failure_findings": {
+											"type": "string"
+										},
+										"affected_areas": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"expected_risks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"post_deploy_checks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"incident_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"rollback_pull_request_number": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"exclusiveMinimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"rolled_back_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"pull_request_number",
+										"failed_at",
+										"failure_findings"
+									],
+									"additionalProperties": false
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: structured post-deploy live check failure and rollback timeline when a merged runtime dependency update failed live verification and was reverted."
 						}
 					},
 					"description": "On a dependency judgement: only the judgement fields that change. Omitted fields keep their values, null clears an optional one, and advisories and conditions each replace the whole list. Omitted: unchanged."
@@ -15151,6 +15820,157 @@ export const MCP_CATALOG: CatalogEntry[] = [
 								]
 							},
 							"description": "What would change the judgement: at least one condition. On a change, the whole list replaces the old one."
+						},
+						"blocker_kind": {
+							"anyOf": [
+								{
+									"type": "string",
+									"enum": [
+										"external_upstream",
+										"local_lockfile",
+										"code_adaptation",
+										"coordinated_rollout"
+									]
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: whether the blocker is external_upstream (waiting on an external upstream release), local_lockfile (waiting on a shared lockfile or coupled pin in this repository), code_adaptation (waiting on a linked repository migration task), or coordinated_rollout (waiting on an external manual follow-up step or chosen rollout window)."
+						},
+						"blocked_by_entry_id": {
+							"description": "held_back only: the stable thread id of the root held-back dependency entry that blocks this update in a causal knock-on chain.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_package": {
+							"description": "held_back only: the package name of the root blocker that holds this update back.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"blocked_by_task_id": {
+							"description": "held_back only: the task UUID of the dependency-migration or coordinated-rollout task that blocks this update.",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"knock_on_label": {
+							"description": "held_back only: a short plain-English label explaining the causal knock-on relationship (for example, \"Coupled with @prisma/client in root package-lock.json\" or \"Requires Next 16 migration task\").",
+							"type": [
+								"string",
+								"null"
+							]
+						},
+						"rollback": {
+							"anyOf": [
+								{
+									"type": "object",
+									"properties": {
+										"review_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"pull_request_number": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"head_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merge_commit_sha": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"merged_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployed_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"deployment_event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"failed_at": {
+											"type": "string"
+										},
+										"failure_findings": {
+											"type": "string"
+										},
+										"affected_areas": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"expected_risks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"post_deploy_checks": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"incident_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"rollback_pull_request_number": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"exclusiveMinimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"rolled_back_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"pull_request_number",
+										"failed_at",
+										"failure_findings"
+									],
+									"additionalProperties": false
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "held_back only: structured post-deploy live check failure and rollback timeline when a merged runtime dependency update failed live verification and was reverted."
 						}
 					},
 					"description": "On a dependency judgement: only the judgement fields that change. Omitted fields keep their values, null clears an optional one, and advisories and conditions each replace the whole list. Omitted: unchanged."

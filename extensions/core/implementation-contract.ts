@@ -100,6 +100,8 @@ export interface ImplementationContractContext {
 	commitProvenanceContract?: ServedSection;
 	/** Which instruction tier wins, shown as served; Pi does not interpret it. */
 	instructionBoundary?: ServedSection;
+	/** Standing dependency lifecycle contract, shown as served; Pi does not interpret it. */
+	dependencyContract?: ServedSection;
 	authorityContract?: AuthorityContract;
 	/** Known sections Pi could not read in full; shown as served. */
 	unreadSections?: UnreadSection[];
@@ -194,6 +196,7 @@ const PRODUCT_SOURCE = {
 const KNOWN_ROOT_KEYS = [
 	"kind", "schema_version", "contract_version", "contract_hash", "source", "instruction_boundary",
 	"core_implementation_contract", "work_entry_contract", "commit_provenance_contract", "authority_contract",
+	"dependency_contract",
 ] as const;
 
 function normalizeForCanonicalJson(value: unknown): unknown {
@@ -381,6 +384,8 @@ function parseContractBundle(root: Record<string, unknown>, resourceUri: string)
 	if (!workEntryContract) unread("work_entry_contract");
 	const commitProvenanceContract = asRecord(root.commit_provenance_contract) ?? undefined;
 	const instructionBoundary = asRecord(root.instruction_boundary) ?? undefined;
+	const dependencyContract = asRecord(root.dependency_contract) ?? undefined;
+	if (!dependencyContract && Object.hasOwn(root, "dependency_contract")) unread("dependency_contract");
 	const authorityContract = readAuthorityContract(root.authority_contract) ?? undefined;
 	if (!authorityContract) unread("authority_contract");
 	const unknownSections = extraKeys(root, KNOWN_ROOT_KEYS);
@@ -394,6 +399,7 @@ function parseContractBundle(root: Record<string, unknown>, resourceUri: string)
 		...(workEntryContract ? { workEntryContract } : {}),
 		...(commitProvenanceContract ? { commitProvenanceContract } : {}),
 		...(instructionBoundary ? { instructionBoundary } : {}),
+		...(dependencyContract ? { dependencyContract } : {}),
 		...(authorityContract ? { authorityContract } : {}),
 		...(unreadSections.length > 0 ? { unreadSections } : {}),
 		...(core && core.skipped > 0 ? { skippedRules: core.skipped } : {}),
@@ -492,6 +498,7 @@ const SECTION_LABELS: Readonly<Record<string, string>> = {
 	work_entry_contract: "the rules for starting work",
 	commit_provenance_contract: "the rules for linking commits",
 	authority_contract: "the rules for who may change the project's record",
+	dependency_contract: "the rules for dependency updates",
 };
 
 function sectionLabel(section: string): string {
@@ -720,6 +727,10 @@ export function formatImplementationContext(context: ImplementationContractConte
 		...(context.instructionBoundary ? [
 			"Instruction boundary (instruction_boundary — which instruction tier wins, and what no tier may override):",
 			JSON.stringify(context.instructionBoundary),
+		] : []),
+		...(context.dependencyContract ? [
+			"Dependency contract (dependency_contract — the rules for dependency updates), as served:",
+			JSON.stringify(context.dependencyContract),
 		] : []),
 		...(context.authorityContract ? formatAuthorityContract(context.authorityContract) : []),
 		// A section this Pi could not read in full still reaches the model in

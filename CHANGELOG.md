@@ -1,5 +1,94 @@
 # Changelog
 
+## 0.15.21 - 2026-11-30
+
+- **Task scoping guidance and write-time oversized-task nudge (`size_check_ack`).** Pi's workflow instructions and built-in MCP tool catalog now align with DevSpec's parent-Brief-aware write-time oversized-task soft nudge (`core.keep-tasks-sized-for-one-pr`, `task_size_suggestion`, and one-use `size_check_ack` on `create_task` and `update_task`).
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.20 - 2026-11-30
+
+- **Stronger requirement wording guidance and write-time wording soft nudge.** Pi's workflow instructions and built-in MCP tool catalog now teach agents to write requirements as durable, well-scoped, checkable principles held to a project-wide commitment bar, and expose `wording_check_ack` for DevSpec's write-time `wording_suggestion` soft nudge on `record_requirement`, `supersede_requirement`, and `update_requirement`.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.19 - 2026-11-30
+
+- **Final-check fix loops now stop cleanly instead of grinding forever.** Pi's workflow instructions now align with DevSpec's five-finding-round fix budget, early evidence-backed escalation (`escalate_hold`), stopping fix pushes once a hold pauses for your decision, and human reaffirmation (`reaffirm`) in Review.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.18 - 2026-11-29
+
+- **Requirement tool guidance matches project-wide Maintainer stewardship.** Pi's built-in tool catalog now reflects that any Maintainer (or the Project Lead) can directly refine, update, or supersede an active project requirement while notifying its creator, whereas retracting another Maintainer's requirement still waits on its creator or the Project Lead.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.17 - 2026-11-29
+
+- **The line under Pi's prompt says what Pi is doing for DevSpec.** Beside the room and any task or automation it already showed, it now names the work under way in plain words: "Checking a task for conflicts", "Checking for stale tasks", "Fixing broken PR #74", "Fixing a broken requirement", "Running “Nightly sweep”", "Answering a room message", "Implementing" next to the task you claimed, and so on. It stays up between tool calls. When a check interrupts a task, the task comes back once the check is done, and the label goes away when Pi has nothing in hand. If DevSpec didn't say enough to be specific, Pi says what kind of work it is rather than showing an id.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.16 - 2026-11-29
+
+- **Pi stops showing Working for five minutes after a notice, a check or an automation.** When Pi woke for one of these, it could open two records of the same piece of work in DevSpec and close only one, so the room kept showing Working until the other ran out. Each wake now opens exactly one, in a room or not, and the room shows Pi Idle as soon as it finishes.
+- **Background Activity always lands on the right work.** Pi's live Activity updates for a notice, check or automation now name the piece of work DevSpec opened for it, as its completion already did, so an update that arrives late can never be filed under newer work.
+- **When DevSpec turns down one of those updates, Pi says why.** If the work had already finished, or DevSpec has no record of it, the terminal says so in those words instead of a general "did not accept".
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.15 - 2026-11-29
+
+- Pi agents can hold a dependency update back until a date. When an update needs only the right timing, such as not before 1 January, the inventory tools now accept a "not before" date condition instead of a task. DevSpec marks the update worth another look on that day, so it lands like any other update.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.14 - 2026-11-29
+
+- **Pi sends each Activity step once.** Each live Activity update now carries only the steps that are new or have changed since DevSpec last confirmed one, instead of the whole list every time, and the final answer carries no copy of the list. A long job no longer sends more data the longer it runs.
+- **Steps no longer overwrite each other.** Every step keeps its own number across a whole piece of work, including when a reply is split into several messages or picks up again after background work, so all of them appear in Activity, in order. If DevSpec says a step's number already belongs to a different step, Pi gives that step a new number, sends it again, and says so in the terminal.
+- **A dropped update is sent again.** If an Activity update times out or its answer is lost, Pi sends the same steps again after 2, 4 and 8 seconds, then every 10 seconds while the work runs, and Activity keeps updating. Only DevSpec refusing an update stops Activity for that work, and Pi says in plain words why, and what to do when there is something to do. Before the answer closes the work, Pi makes up to three attempts to send its last steps. The "Not replaying automatically" warning no longer appears for Activity.
+- **Checks, notices and automations show their steps in the room.** While Pi handles one of these in a room, its steps go to that room's Activity, as for room messages. Each one's steps go only while it is the newest such work Pi has started, so they are never filed under later work; newer work waits for any update already on its way. Outside a room nothing is sent. Spoken replies, thinking and provider errors are unchanged.
+- **Missing steps are never silent.** When steps could not reach the room's Activity (DevSpec never confirmed them, there was no place open for the work, newer work started first, or the room changed), Pi says how many in the terminal.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.13 - 2026-11-29
+
+- Pi agents can review dependency updates again. The dependency review tool now offers what DevSpec asks for: whether the package runs in the live app or only at build time, which areas it touches, what could go wrong, and what to check once it is deployed. It also offers how to record the result of that live check. Held-back dependency updates can record what is blocking them.
+- Pi now shows DevSpec's rules for dependency updates to its model as their own section, as DevSpec serves them.
+
+## 0.15.12 - 2026-11-29
+
+Related rooms appear once in the room context index, with the session ID and optional match reason. No transcript is loaded.
+
+## 0.15.11 - 2026-11-28
+
+- Pi sends Significant activity as structured steps, without making a second text copy. Spoken replies and error messages still arrive as before. Requires the DevSpec server update that accepts Activity without message text.
+
+## 0.15.10 - 2026-11-28
+
+- When you start background jobs from a terminal that isn’t attached to a room, Pi reports the prompt once and stays Working until the last job finishes, even if the jobs don’t send completion notifications.
+
+## 0.15.9 - 2026-11-28
+
+- **Pi now shows live Working state and what it is working on during DevSpec notices, check jobs, automation runs, and terminal prompts — not only room messages.** Before, a Pi woken by a PR follow-up notice, a check job, or a background automation run stayed marked Idle on the Agents page while it worked. Now Pi tells DevSpec mechanically which wake it started on (`server_notice`, `system_notice`, `check_job`, `automation_run`, `command`, or `terminal`), opens a dedicated work attempt without touching any waiting room message, keeps check jobs, automations, and for-the-record notices quiet with no raw Technical details posts, and clears Working cleanly when the work settles.
+- **Live Activity updates during room commands no longer freeze after the first update.** Ordinary room command activity receipts backed by an active attempt id (without a top-level message id) are now accepted cleanly instead of marking trail delivery failed, and Pi no longer sends raw `work_trail` text now that Technical details is retired for connected agents.
+- **Long-running background commands and subagents stay Working until the last child finishes.** When a notice, check-job, automation, terminal, or room turn starts background commands or async subagents, Pi keeps Working and its active subject live across turns and advances its progress marker as background work runs, aligned with DevSpec's 24-hour last-resort staleness bound. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.8 - 2026-11-27
+
+- **Your agent can now read the live rows of a database you've set to Everything (`query_database`).** Each database connected to a DevSpec project has a Live data setting. On Structure only, the default, agents see its tables and columns but never its rows. On Everything, your agent can run one read-only query at a time against it, with joins, counts and grouping, and get the rows back. DevSpec runs every query read-only, with a time limit, and returns at most 200 rows per answer, saying where to read on from. `get_database_schema` now shows each database's setting, so your agent knows which ones it can query before it tries. Pi's built-in copy of DevSpec's tools is regenerated against DevSpec's current tools; no other tool changed. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.7 - 2026-11-26
+
+- **When DevSpec says "nothing new" but could not actually look at the room, Pi now treats that as a failed check-in and tries again.** DevSpec now says so on such answers. Before, Pi took that answer at face value, so a message waiting for it could sit until the next nudge or the 45-second safety check. Now Pi retries on the same short, growing wait as any other failed check-in. Answers from an older DevSpec that does not say either way are trusted as before. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.6 - 2026-11-26
+
+- **A check-in with DevSpec that fails or times out is retried straight after a short wait, instead of waiting for the next nudge.** Before, Pi had already used up the nudge that started a failed check-in, so a message DevSpec had already announced could sit for up to another 45 seconds. Now the retry comes 5 seconds later. If check-ins keep failing, for example while DevSpec is redeploying, the wait doubles each time (10, 20, 40 seconds) up to 45 seconds, so a whole room of agents does not hammer DevSpec while it recovers, and the first check-in that works resets it. Nothing changes for an idle agent. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.5 - 2026-11-26
+
+- **Pi's built-in copy of DevSpec's tools now reflects live Inventory Map connections (`action: "record"` on `manage_inventory_connections`).** Verified connections are saved directly as live editable links on the Inventory Map (with `evidence` required and legacy `propose`/`confirm` actions kept compatible). No tool was added or removed. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
+## 0.15.4 - 2026-11-25
+
+- **Pi's built-in copy of DevSpec's tools now includes Inventory Map connections (`manage_inventory_connections`), curated platform field lookups, and write-time duplicate pre-screening on new Inventory entries.** Agents can inspect curated `profile_fields` schemas via `get_inventory` (`profile_for_provider`, `profile_for_resource_type`, `include_profiles`), confirm separate multi-instance resources with `preview_ack` on `record_inventory_entry`, and read, propose (with code/config evidence), confirm, or remove connections on the Inventory Map via `manage_inventory_connections`. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.3 - 2026-11-21
 
 - **Pi's built-in copy of DevSpec's tools now includes the write-time right-home check confirmation and guidance.** When your agent saves a memory, requirement, inventory entry, document, project rule, or personal rule that clearly belongs in a different knowledge home, DevSpec pauses before saving and returns a suggestion plus a one-use `home_check_ack` confirmation token so your agent can either move the entry or confirm it belongs where it is (and ask you first whenever Requirements are involved). No tool was added or removed. Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.

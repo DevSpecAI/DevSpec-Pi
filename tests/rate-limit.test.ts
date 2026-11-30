@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseRateLimitRetryMs } from "../extensions/core/client.ts";
-import { nextTrailDelayMs } from "../extensions/devspec-remote.ts";
+import { nextTrailDelayMs } from "../extensions/core/post-session-receipt.ts";
 
 test("parseRateLimitRetryMs parses the server's hint", () => {
 	assert.equal(parseRateLimitRetryMs("Rate limit exceeded. Retry after 16 seconds."), 16_000);

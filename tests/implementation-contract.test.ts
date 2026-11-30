@@ -602,3 +602,19 @@ test("an authority section Pi cannot read is shown as served; every other sectio
 		assert.equal(context.warning, undefined);
 	});
 });
+
+test("the dependency_contract section is carried and shown as served without an unknown-section notice", async () => {
+	const depContract = {
+		schema_version: 1,
+		project_context_grounding: "Inspect how the project uses the package and classify runtime_scope.",
+		outcomes: [{ outcome: "green_light_as_is" }, { outcome: "green_light_with_coupled_lockfile" }, { outcome: "create_migration_task_and_hold_back" }, { outcome: "hold_back_in_place" }],
+	};
+	const context = await load(served((root) => { root.dependency_contract = depContract; }));
+	assert.equal(context.source, "resource");
+	assert.equal(context.warning, undefined);
+	assert.equal(context.unknownSections, undefined);
+	assert.deepEqual(context.dependencyContract, depContract);
+	const formatted = formatImplementationContext(context);
+	assert.match(formatted, /Dependency contract \(dependency_contract/);
+	assert.ok(formatted.includes(JSON.stringify(depContract)));
+});

@@ -198,6 +198,17 @@ test("late deletion persists a relist request instead of acknowledging missing d
 	} finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a replayed related session occupies one reference with its reason, not another transcript", async () => {
+	const root = temp(); const store = await openRoomStore(scope, { root });
+	try {
+		const p = page(1, 1);
+		const ref = { kind: "session", id: id(10), relation: "referenced", reason: "Continues this work" };
+		p.sessionActivity = parseActivityIndex({ version: 1, advisory: true, status: "available", as_of: time, truncated: false, entries: [{ ...ref, title: "Earlier room", status: null, creator: null }] });
+		store.apply(p); store.apply(p);
+		assert.deepEqual(store.activity()?.value?.entries, [ref]);
+	} finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("activity is ID-only; failed reads retain a stale snapshot, explicit empty clears it", async () => {
 	const root = temp(); const store = await openRoomStore(scope, { root });
 	try {

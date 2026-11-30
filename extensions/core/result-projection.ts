@@ -81,6 +81,11 @@ const FULL_READ_VERBS = new Set([
 	"record_inventory_entry",
 	"revise_inventory_entry",
 	"retract_inventory_entry",
+	"manage_inventory_connections",
+	// Project-wide Dependencies lifecycle read (DevSpecV2 task 4e9ae79d): already explicitly
+	// paginated per section and carries per-check items, human_instructions, superseded_by links,
+	// and knock-on blocker chains that must stay intact for parity with Delivery's Dependencies tab.
+	"get_dependency_lifecycle",
 	// A dependency review's receipt (DevSpecV2 task f721803f): recorded for one commit, with
 	// what DevSpec knows of that commit's files and whether Merge when cleared was switched
 	// on, or refused with the reason (not the bot's pull request, moved on, other files).
@@ -111,6 +116,10 @@ const FULL_READ_VERBS = new Set([
 	// Projection does not receive call parameters, so conservatively keep both
 	// focused query/table reads and whole-schema reads lossless.
 	"get_database_schema",
+	// Live rows from a database set to Everything (DevSpecV2 task 7adeef66). The server
+	// already bounds the answer (200 rows, 60,000 characters) and says where to read on
+	// from; a row cut here would be a silent loss with no continuation, so it stays whole.
+	"query_database",
 	// These mutate/claim, but their responses are read-like contracts containing
 	// briefing, permission, previews, resulting text, or mandatory instructions.
 	"create_session",

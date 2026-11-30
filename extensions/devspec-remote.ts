@@ -103,11 +103,12 @@ import {
 import { unwrapMcpResult } from "./core/result.ts";
 import { bondedRemoteAction, namedSessionFromRemoteArg } from "./core/remote-session-arg.ts";
 import { shapeTranscript } from "./core/attach-context.ts";
-import { parsePostSessionReceipt, TrailDeliveryState } from "./core/post-session-receipt.ts";
-import { extractAssistantParts, extractText, FINAL_TRAIL_CHARS, TrailBuilder } from "./core/trail.ts";
+import { extractPostSessionRefusal, nextTrailDelayMs, parsePostSessionReceipt, TRAIL_CLOSING_ATTEMPTS, TRAIL_TICK_MS, TrailDeliveryState, trailRefusalCause, trailStepConflictNotice, type PostSessionRefusal, type TrailStepConflicts, type TrailStopStatus } from "./core/post-session-receipt.ts";
+import { SourceLessAttemptGate } from "./core/source-less-attempts.ts";
+import { extractAssistantParts, extractText, TrailBuilder, type TrailUpdate } from "./core/trail.ts";
 import { SubagentFleetClient, type SubagentFleetSnapshot } from "./core/subagent-fleet.ts";
 import { BackgroundWorkObserver, backgroundTaskFromLaunch, backgroundTasksFromManagement, type BackgroundObservation } from "./core/background-observer.ts";
-import { BACKGROUND_WORK_ENTRY, backgroundScopeKey, backgroundWorkEntry, journaledFinishedTasks, restoreBackgroundWork, type BackgroundWorkScope } from "./core/background-journal.ts";
+import { BACKGROUND_WORK_ENTRY, backgroundScopeKey, backgroundWorkEntry, hasRoomAttachment, journaledFinishedTasks, restoreBackgroundWork, type BackgroundWorkScope } from "./core/background-journal.ts";
 import { buildAgentStatsReport, refreshAgentStatsReport, TelemetryCollector, type AgentStatsReport, type MessageUsage } from "./core/telemetry.ts";
 import { takeContextBudgetReport, noteInjectedContext } from "./core/context-budget.ts";
 import { backgroundTaskNotificationId, classifyUserKind, isBackgroundCompletionOrigin, isBetweenStepDelivery, terminalBackgroundTaskIds, planSettle, isDeliveryBoundary, isClosedAnswer, isClosedAnswerBoundary, shouldSplitSpeech, isHarnessOrigin, isSubagentAsyncNotification, TurnTracker, noteProgressEvent, currentProgressMarker } from "./core/turn-lifecycle.ts";
@@ -163,9 +164,12 @@ import {
 	paintStatus,
 	previewFromText,
 	resetStatus,
+	rememberActivity,
 	setSessionPreview,
+	syncActivity,
 	syncBondIntoStatus,
 } from "./core/status-line.ts";
+import { automationActivity, checkJobActivity, noticeActivity } from "./core/activity-label.ts";
 import {
 	DirectedQuestionReceiptBatch,
 	TrailPostFence,
@@ -270,6 +274,22 @@ import {
 } from "./core/notice-handover.ts";
 import { takeTellPerson } from "./core/tell-person.ts";
 import { UsageRefusalReport, type ModelCallEnd } from "./core/usage-refusal.ts";
+import {
+	PendingWorkSubjects,
+	TURN_LIFECYCLE_REQUEST_TIMEOUT_MS,
+	isNonChatWorkSubject,
+	isNonCommandWorkSubject,
+	terminalWorkSubject,
+	workSubjectEquals,
+	workSubjectForAutomationRun,
+	workSubjectForCheckJobs,
+	workSubjectForCommand,
+	workSubjectForNotices,
+	workSubjectFromWakeText,
+	workSubjectWireField,
+	type NonCommandWorkSubject,
+	type WorkSubject,
+} from "./core/work-subject.ts";
 
 class StaleCommandHandoffError extends DevspecToolError {}
 
@@ -299,8 +319,33 @@ const POLL_TIMEOUT_MS = 45_000;
  * idle: Pi can use SSE while busy, and wakes shorten observed gaps in both.
  */
 export const PUSH_SAFETY_MS = 45_000;
+/**
+ * First retry gap after something the pump did failed without ending the bond.
+ * Five seconds is long enough for a redeploy's container swap or a dropped proxy
+ * connection to clear, and short enough that a single blip is invisible to the
+ * person waiting on the agent.
+ */
 const ERROR_BACKOFF_MS = 5_000;
 const MAX_CONSECUTIVE_ERRORS = 10;
+
+/**
+ * How long to wait before retrying after `consecutiveFailures` check-ins in a row
+ * failed (item da977c8d). The retry is owed: the wake that started the failed lap
+ * was already used up, so without one the pump would sleep up to PUSH_SAFETY_MS
+ * more although DevSpec had already announced work.
+ *
+ * Starts at ERROR_BACKOFF_MS and doubles with each consecutive failure, so a
+ * DevSpec outage seen by every Pi at once does not become a sustained 5-second
+ * retry storm while the server is recovering. Capped at PUSH_SAFETY_MS: a failing
+ * agent never retries less often than a healthy idle one checks in, so it
+ * notices recovery inside the same window presence already relies on.
+ * 5 s, 10 s, 20 s, 40 s, then 45 s for as long as the failures continue.
+ */
+export function pollFailureBackoffMs(consecutiveFailures: number): number {
+	const failures = Number.isFinite(consecutiveFailures) ? Math.max(1, Math.floor(consecutiveFailures)) : 1;
+	// 2 ** 4 × 5 s already exceeds the cap; bounding the exponent keeps it finite.
+	return Math.min(PUSH_SAFETY_MS, ERROR_BACKOFF_MS * 2 ** Math.min(failures - 1, 4));
+}
 
 interface PendingInteractionStartRetry {
 	event: DirectedQuestionEventV1;
@@ -343,10 +388,24 @@ interface PumpState {
 	/** globalThis notice state key: Pi session + connection + pump generation. */
 	systemNoticeKey: string;
 	busy: boolean;
+	/** Mechanical wake/work subject for the active run or owned background work (2145bd84). */
+	workSubject: WorkSubject | null;
+	/** While a wake's pickup establishes its attempt, presence must not open a competing one (76d0b6cf). */
+	admittingWake?: NonCommandWorkSubject;
+	/** True after clearing a non-null workSubject on idle until one idle update acknowledges it. */
+	workSubjectNeedsClear: boolean;
 	stop: boolean;
 	/** Shutdown blocks intake but still permits exact terminal fallback posts. */
 	closing?: boolean;
 	errors: number;
+	/**
+	 * Consecutive laps whose check-in failed without ending the bond: the poll
+	 * itself, or a package Pi could not use (item da977c8d). Drives
+	 * pollFailureBackoffMs, and resets only when a lap's package is handled, so a
+	 * response that keeps failing to parse still backs off instead of retrying
+	 * every 5 s (`errors` resets as soon as the transport answers).
+	 */
+	pollFailures: number;
 	/**
 	 * False until the first package has been processed. The cold-start poll
 	 * has no cursor, so the server answers with the catch-up WINDOW — which
@@ -494,6 +553,16 @@ interface TurnState {
 	commandTurnId?: string;
 	/** Exact owner command/source message this transcript segment answers. */
 	commandMessageId?: string;
+	/** Exact mechanical wake/work subject for this segment (2145bd84). */
+	workSubject?: WorkSubject;
+	/** True when a source-less working attempt was opened via report_pickup({ connection_id, work_subject }). */
+	workSubjectPickupSent?: boolean;
+	/** Exact source-less attempt id returned by report_pickup({ connection_id, work_subject }). */
+	workSubjectAttemptId?: string;
+	/** In-flight non-command pickup promise resolving to its confirmed attempt_id (or null on failure). */
+	workSubjectPickupReady?: Promise<string | null>;
+	/** This work's place among source-less work opened on the connection (SourceLessAttemptGate). */
+	workGeneration?: number;
 	/** Harness notice runs never post/complete owner command activity. */
 	completionNeutral: boolean;
 	/**
@@ -538,6 +607,7 @@ interface TurnState {
 	receiptBatch: DirectedQuestionReceiptBatch;
 	/** Every asynchronous projection that can still mutate this turn's pointer. */
 	trailPostFence: TrailPostFence;
+	/** When the next Activity update may go; which steps are owed lives in `trail`. */
 	trailDelivery: TrailDeliveryState;
 	/** Captured connection/room authority; delayed segments cannot follow a reattach. */
 	canPost: () => boolean;
@@ -547,23 +617,64 @@ interface TurnState {
 	lastPostAt: number;
 }
 
-/**
- * Adaptive trail cadence (learned the hard way: 1/sec flat blew the 60
- * req/min per-token budget on a multi-minute turn — every later tick then
- * retried into the limiter). First post lands fast so the bubble opens;
- * the gap then doubles to a 10s ceiling. ~20 posts for a 3-minute turn
- * instead of ~180.
- */
-export function nextTrailDelayMs(postsSoFar: number): number {
-	return Math.min(1_000 * 2 ** postsSoFar, 10_000);
-}
-
 let turn: TurnState | null = null;
 let systemNoticeTurnPending = false;
 let systemNoticeRunActive = false;
+let pendingSystemNoticeWorkSubject: NonCommandWorkSubject | null = null;
+let nextRunWorkSubject: WorkSubject | null = null;
+let parkedWorkSubject: NonCommandWorkSubject | null = null;
+let parkedWorkSubjectAttemptId: string | undefined = undefined;
+let parkedWorkSubjectPickupReady: Promise<string | null> | undefined = undefined;
+let parkedWorkGeneration: number | undefined = undefined;
+/** Orders background Activity against newer source-less work on this connection (item 249a7090). */
+const sourceLessAttempts = new SourceLessAttemptGate();
 let nextTurnRevision = 1;
 const pendingTerminalPosts = new Set<Promise<void>>();
 const commandTurnBindings = new CommandTurnBindings();
+const pendingWorkSubjects = new PendingWorkSubjects();
+
+function setPumpWorkSubject(active: PumpState, subject: WorkSubject | null): void {
+	applyPumpWorkSubject(active, subject);
+	refreshActivityStatus(active);
+}
+
+/**
+ * Name the DevSpec work under way in the terminal status line (item bb9df7f3),
+ * from what this pump reports to DevSpec as current. Called wherever that changes:
+ * the work subject, and whether Pi is working.
+ */
+function refreshActivityStatus(active: PumpState | null = pump): void {
+	const live = active && !active.stop && active === pump ? active : null;
+	if (syncActivity(live?.workSubject ?? null, Boolean(live?.busy))) paintStatus(lastCtx);
+}
+
+/** The words for each notice in a batch Pi is handed, for the status line. */
+function rememberNoticeActivities(notices: unknown): void {
+	if (!Array.isArray(notices)) return;
+	for (const notice of notices) {
+		const subject = workSubjectForNotices([notice]);
+		if (subject) rememberActivity(subject, noticeActivity(notice));
+	}
+}
+
+function applyPumpWorkSubject(active: PumpState, subject: WorkSubject | null): void {
+	if (subject) {
+		// CRITICAL (decisions 6459a009 & a2d9f38f): while a room command is parked
+		// waiting on owned background work (`activeCommandTurnIdentity !== null`),
+		// its command attempt is still `working` on DevSpec. Never overwrite it with
+		// a non-command check/notice subject.
+		if (subject.kind !== "command" && activeCommandTurnIdentity) {
+			active.workSubject = workSubjectForCommand(activeCommandTurnIdentity.commandMessageId);
+			active.workSubjectNeedsClear = false;
+			return;
+		}
+		active.workSubject = subject;
+		active.workSubjectNeedsClear = false;
+	} else if (active.workSubject !== null) {
+		active.workSubject = null;
+		active.workSubjectNeedsClear = true;
+	}
+}
 /**
  * Response styles of in-flight command turns (item 6a511dab): minimal
  * per-command copies set at delivery, cleared when the turn closes. Same
@@ -572,7 +683,6 @@ const commandTurnBindings = new CommandTurnBindings();
  */
 const activeCommandStyles = new Map<string, { id: string; responseStyleNotes: string[] }[]>();
 let lastCtx: ExtensionContext | null = null;
-const TRAIL_INTERVAL_MS = 1_000;
 
 /**
  * Create the RUN-scoped turn state, once (item cc9e8c43). pi fires turn_start
@@ -880,7 +990,7 @@ function noteCommandTurnClosed(turnId: string | undefined): void {
 function ensureTurn(): void {
 	if (turn) return;
 	const bond = getBond();
-	if (!bond?.connectionId || (!bond.sessionId && segmentInputKind !== "automation")) {
+	if (!bond?.connectionId) {
 		debug("ensureTurn: not attached");
 		return;
 	}
@@ -891,7 +1001,7 @@ function ensureTurn(): void {
 	// a fresh run learns it from its first message.
 	turn = { revision, tracker: new TurnTracker(pendingBackgroundTaskIds), trail: new TrailBuilder(), completionNeutral: false, receiptBatch, trailPostFence: new TrailPostFence(), trailDelivery: new TrailDeliveryState(), canPost: capturePostAuthority(), interval: null, posts: 0, lastPostAt: 0, ...(segmentInputKind ? { requestKind: segmentInputKind } : {}) };
 	debug("ensureTurn: tracking (run-scoped)");
-	turn.interval = setInterval(trailTick, TRAIL_INTERVAL_MS);
+	turn.interval = setInterval(trailTick, TRAIL_TICK_MS);
 	// Don't hold the process open for the trail timer in headless runs.
 	if (typeof turn.interval.unref === "function") turn.interval.unref();
 }
@@ -919,18 +1029,29 @@ function prepareLocalActivity(t: TurnState): Promise<string | null> {
 		expected_attached_at: attachedAt, expected_attachment_id: speechAttachmentId };
 	const key = JSON.stringify(scope);
 	const attemptId = randomUUID();
+	// A typed prompt's activity is source-less work too: background updates in
+	// flight settle before it opens, and none start after (item 249a7090).
+	const opening = sourceLessAttempts.open();
 	t.localActivityReady = (async () => {
+		await opening.settled;
 		const resolved = await resolveToken();
 		if (!resolved || !current()) return null;
 		const admitted = await startLocalActivity({ scope, attemptId,
 			previousAttemptId: localActivityPredecessor?.scope === key ? localActivityPredecessor.attemptId : null,
-			current, request: async args => {
+			current,
+			onRefusal: refusal => {
+				const notice = TrailDeliveryState.formatRefusal(refusal, "local pickup", "refused");
+				if (lastCtx && safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+				else console.error(notice);
+			},
+			request: async args => {
 				const raw = await callDevspec(resolved.token, "report_pickup", args, {
-					lane: "pump", retry: "never", timeoutMs: 10_000, connectionCapability,
+					lane: "pump", retry: "never", timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, connectionCapability,
 					beforeSend: () => { if (!current()) throw new DevspecToolError("Local activity changed before admission."); },
 				});
 				const result = unwrapMcpResult(raw);
-				return result.isError ? null : result.details;
+				if (result.isError) return extractPostSessionRefusal(result.details, result.text) ?? null;
+				return result.details;
 			} });
 		if (admitted && current()) localActivityPredecessor = { scope: key, attemptId: admitted };
 		return admitted;
@@ -988,7 +1109,7 @@ function prepareAssistantSpeech(t: TurnState): Promise<void> {
 				const resolved = await resolveToken();
 				if (!resolved || !current()) return null;
 				const raw = await callDevspec(resolved.token, "report_pickup", { ...args, speech_scope: true }, {
-					lane: "pump", retry: "never", connectionCapability: capability,
+					lane: "pump", retry: "never", timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, connectionCapability: capability,
 					beforeSend: () => { if (!current()) throw new DevspecToolError("Speech scope changed."); },
 				});
 				const result = unwrapMcpResult(raw);
@@ -1088,7 +1209,6 @@ function runtimeAgentStats(ctx: ExtensionContext | null = lastCtx): AgentStatsRe
 function scheduleRuntimeStamp(ctx: ExtensionContext): void {
 	lastCtx = ctx;
 	if (!pump) return;
-	const completionNeutralAtSchedule = systemNoticeRunActive || systemNoticeTurnPending;
 	if (runtimeStampTimer) clearTimeout(runtimeStampTimer);
 	runtimeStampTimer = setTimeout(() => {
 		runtimeStampTimer = null;
@@ -1096,7 +1216,7 @@ function scheduleRuntimeStamp(ctx: ExtensionContext): void {
 		if (!active || active.stop) return;
 		const stats = runtimeAgentStats(lastCtx);
 		latestAgentStats = stats;
-		if (!completionNeutralAtSchedule && !systemNoticeRunActive) void beatBusy(active.busy, stats);
+		void beatBusy(active.busy, stats);
 	}, 0);
 	if (typeof runtimeStampTimer.unref === "function") runtimeStampTimer.unref();
 }
@@ -1166,26 +1286,27 @@ function capturePostAuthority(): () => boolean {
 		(!active.stop || active.closing));
 }
 
-async function postToSession(message: string, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; workTrail?: string; trailEvents?: unknown; isCurrent?: () => boolean; agentStats?: AgentStatsReport; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed") => void } = {}): Promise<boolean> {
+async function postToSession(message: string | undefined, opts: { phase?: string; completeTurn?: boolean; turnKind?: string; commandTurnId?: string; commandMessageId?: string; commandTurnUnbound?: boolean; localTurn?: boolean; interaction?: ExactInteractionContinuationIdentity; trailEvents?: unknown; expectedAttemptId?: string; timeoutMs?: number; isCurrent?: () => boolean; agentStats?: AgentStatsReport; callerSurfacesRefusal?: boolean; callerOwnsFailure?: boolean; onReceipt?: (status: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed", refusal?: PostSessionRefusal) => void; onStepConflicts?: (conflicts: TrailStepConflicts) => void } = {}): Promise<boolean> {
 	const active = pump;
 	const bond = getBond();
 	const ctx = lastCtx;
 	const current = capturePostAuthority();
-	const failure = (status: "skipped" | "rejected" | "malformed" | "unknown"): false => {
+	const failure = (status: "skipped" | "rejected" | "malformed" | "unknown", callerSurfacesRefusal = false): false => {
 		// No raw server/transport error, prompt, token, or thinking in diagnostics.
 		debug("post delivery failed", { skipped: status === "skipped", rejected: status === "rejected", malformed: status === "malformed", unknown: status === "unknown" });
-		const warning = `DevSpec remote: ${opts.turnKind === "local_prompt" ? "local prompt" : opts.phase === "trail" ? "trail" : "answer"} delivery ${status}; storage not confirmed. Not replaying automatically; check the room before resending.`;
-		if (safeHasUI(ctx)) notify(ctx, warning, "warning");
-		else console.error(warning);
+		// An Activity update's caller owns its failure: it resends what failed in
+		// transit and reports a refusal itself (item 249a7090). The replay warning
+		// below is for speech, which is never resent.
+		if (!callerSurfacesRefusal && !opts.callerOwnsFailure) {
+			const warning = `DevSpec remote: ${opts.turnKind === "local_prompt" ? "local prompt" : opts.phase === "trail" ? "trail" : "answer"} delivery ${status}; storage not confirmed. Not replaying automatically; check the room before resending.`;
+			if (safeHasUI(ctx)) notify(ctx, warning, "warning");
+			else console.error(warning);
+		}
 		return false;
 	};
-	const sessionlessAutomationTrail =
-		!bond?.sessionId &&
-		opts.phase === "trail" &&
-		(turn?.requestKind === "automation" || segmentInputKind === "automation");
-	// A post needs a connection to go through: a sessionless automation trail may
-	// post without a room, never without a bond (a54ff6ba).
-	if (!active || !bond || (!bond.sessionId && !sessionlessAutomationTrail)) return failure("skipped");
+	// Every post lands in the room the connection is attached to; outside a room
+	// nothing is sent, Activity included (item 249a7090: there is nowhere to show it).
+	if (!active || !bond || !bond.sessionId) return failure("skipped");
 	const authority = { connectionId: bond.connectionId, sessionId: bond.sessionId ?? null };
 	const parkedIdentity = activeCommandTurnIdentity;
 	const isCurrent = () => current() && (opts.isCurrent?.() ?? true);
@@ -1194,17 +1315,20 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 	if (!resolved || !isCurrent()) return failure("skipped");
 	const args = {
 		connection_id: authority.connectionId,
-		message,
+		...(opts.phase !== "trail" ? { message } : {}),
 		agent_name: AGENT_NAME,
 		...(opts.commandTurnId ? { command_turn_id: opts.commandTurnId } : {}),
 		...(opts.commandMessageId ? { command_message_id: opts.commandMessageId } : {}),
 		...(opts.commandTurnUnbound || opts.interaction ? { command_turn_unbound: true } : {}),
 		...(opts.localTurn ? { local_turn: true } : {}),
 		...(opts.interaction ? exactInteractionContinuationArgs(opts.interaction) : {}),
+		// A background Activity update names the work its pickup opened (item 76d0b6cf,
+		// DevSpec a79d06ab): DevSpec files it under exactly that work or refuses it, and
+		// never under newer work that opened while it was in flight.
+		...(opts.phase === "trail" && opts.expectedAttemptId && !opts.interaction ? { attempt_id: opts.expectedAttemptId } : {}),
 		...(opts.phase ? { phase: opts.phase } : {}),
 		...(opts.completeTurn === true ? { complete_turn: true } : opts.completeTurn === false ? { complete_turn: false } : {}),
 		...(opts.turnKind ? { turn_kind: opts.turnKind } : {}),
-		...(opts.workTrail ? { work_trail: opts.workTrail } : {}),
 		...(opts.trailEvents && Array.isArray(opts.trailEvents) && opts.trailEvents.length > 0
 			? { trail_events: opts.trailEvents }
 			: {}),
@@ -1215,6 +1339,7 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 	const laneOpts = {
 		lane: "pump" as const,
 		retry: "never" as const,
+		...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
 		beforeSend: () => { if (!isCurrent()) throw new DevspecToolError("Post authority changed before send."); },
 		...(opts.interaction && active.bond.connectionCapability ? { connectionCapability: active.bond.connectionCapability } : {}),
 	};
@@ -1222,17 +1347,20 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 		const raw = await callDevspec(resolved.token, "post_session_message", args, laneOpts);
 		const receipt = parsePostSessionReceipt(raw, {
 			...authority, phase: opts.phase ?? "answer", turnKind: opts.turnKind,
+			...(opts.expectedAttemptId !== undefined ? { attemptId: opts.expectedAttemptId } : {}),
 		});
 		// onReceipt fires ONLY on a parsed server receipt (or storage) — never
 		// for pre-send skips or response loss, so callers can tell a server-side
 		// noop (activity completed, content refused) from "never reached".
 		if (receipt.status !== "stored" && receipt.status !== "idempotently_stored") {
-			opts.onReceipt?.(receipt.status);
-			return failure(receipt.status);
+			const refusal = "refusal" in receipt ? receipt.refusal : undefined;
+			opts.onReceipt?.(receipt.status, refusal);
+			return failure(receipt.status, Boolean(opts.callerSurfacesRefusal && refusal));
 		}
 		opts.onReceipt?.(receipt.status);
+		if (receipt.stepConflicts) opts.onStepConflicts?.(receipt.stepConflicts);
 		debug("post stored", { idempotent: receipt.status === "idempotently_stored" });
-		if (authority.sessionId) noteOwnRoomMessage(receipt.messageId);
+		if (authority.sessionId && !receipt.diagnosticsOnly) noteOwnRoomMessage(receipt.messageId);
 		if (isCurrent() && activeCommandTurnIdentity === parkedIdentity) {
 			if (opts.completeTurn === true) noteCommandTurnClosed(opts.commandTurnId);
 		}
@@ -1240,7 +1368,23 @@ async function postToSession(message: string, opts: { phase?: string; completeTu
 	} catch (err) {
 		// Response loss may follow a successful write. Never turn UNKNOWN into
 		// NOT STORED, and never replay non-idempotent speech/local_prompt.
-		return failure(err instanceof DevspecToolError ? "rejected" : "unknown");
+		// Preserve the full structured server refusal object via onReceipt while
+		// keeping user-facing warnings and debug logs privacy-safe (4e32d1a5).
+		if (err instanceof DevspecToolError) {
+			let callerSurfacesRefusal = false;
+			if (err.raw !== undefined) {
+				const parsed = parsePostSessionReceipt(err.raw, {
+					...authority, phase: opts.phase ?? "answer", turnKind: opts.turnKind,
+					...(opts.expectedAttemptId !== undefined ? { attemptId: opts.expectedAttemptId } : {}),
+				});
+				const refusal = ("refusal" in parsed ? parsed.refusal : undefined)
+					?? extractPostSessionRefusal(err.raw);
+				opts.onReceipt?.("rejected", refusal);
+				callerSurfacesRefusal = Boolean(opts.callerSurfacesRefusal && refusal);
+			}
+			return failure("rejected", callerSurfacesRefusal);
+		}
+		return failure("unknown");
 	}
 }
 
@@ -1275,6 +1419,10 @@ function segmentIsQuiet(t: TurnState): boolean {
 	return wakeIsQuiet(segmentWake(t));
 }
 
+function isAutomationSegment(t: TurnState): boolean {
+	return t.workSubject?.kind === "automation_run" || t.requestKind === "automation" || t.tracker?.userKind === "automation";
+}
+
 function isCommandTurnUnbound(t: TurnState): boolean {
 	// Every actionable remote command now has BOTH ids (extractor fails closed).
 	// Interaction continuations are exact source-less generations too.
@@ -1293,29 +1441,250 @@ function resetDirectedQuestionReceiptBatch(): void {
 }
 
 function trailTick(): void {
-	if (!turn || !remoteRunActivityPolicy(turn.completionNeutral).reportTranscript) return;
-	// A quiet segment posts no work trail: a finished trail-only row is drawn in the
-	// conversation, which is exactly what a check job must not reach (a868f41f).
-	if (segmentIsQuiet(turn)) return;
-	if (turn.receiptBatch.deferTrail(turn.revision)) return;
+	const t = turn;
+	if (!t) return;
+	const routing = trailRoute(t);
+	if (!("route" in routing)) return;
+	const { route } = routing;
+	if (t.receiptBatch.deferTrail(t.revision)) return;
 	const now = Date.now();
-	if (turn.interaction && now - (turn.lastInteractionKeepaliveAt ?? 0) >= 60_000) {
-		turn.lastInteractionKeepaliveAt = now;
-		void keepInteractionContinuationAlive(turn.interaction);
+	if (t.interaction && now - (t.lastInteractionKeepaliveAt ?? 0) >= 60_000) {
+		t.lastInteractionKeepaliveAt = now;
+		void keepInteractionContinuationAlive(t.interaction);
 	}
-	if (!turn.trailDelivery.dirty || turn.trailDelivery.blocked || now - turn.lastPostAt < nextTrailDelayMs(turn.posts)) return;
-	const activityEvents = turn.trail.events();
-	// Assistant speech belongs to the transcript. A text-only progress/final
-	// message must not open an empty Activity record containing a duplicate.
-	if (activityEvents.length === 0) return;
-	const rendered = turn.trail.render(undefined, false);
-	if (!rendered) return;
-	turn.posts += 1;
-	turn.lastPostAt = now;
-	const postingTurn = turn;
-	const snapshot = postingTurn.trailDelivery.begin();
-	if (snapshot === null) return;
-	postingTurn.trailPostFence.track(postToSession(rendered, { phase: "trail", isCurrent: postingTurn.canPost, commandTurnId: postingTurn.commandTurnId, commandMessageId: postingTurn.commandMessageId, commandTurnUnbound: isCommandTurnUnbound(postingTurn), localTurn: isCommandTurnUnbound(postingTurn) && !postingTurn.interaction, interaction: interactionIdentity(postingTurn.interaction), trailEvents: activityEvents }).then(stored => postingTurn.trailDelivery.finish(snapshot, stored)));
+	if (now - t.lastPostAt < nextTrailDelayMs(t.posts)) return;
+	// Only steps that are new or changed since DevSpec's last acknowledgement go,
+	// and only when no update is in flight and any resend is due (item 249a7090).
+	if (!t.trail.hasUnacknowledged || !t.trailDelivery.canSend(now)) return;
+	t.posts += 1;
+	t.lastPostAt = now;
+	t.trailPostFence.track(sendTrailUpdate(t, route));
+}
+
+/** Where a segment's Activity goes: the identity its updates carry. */
+interface TrailRoute {
+	identity: {
+		commandTurnId?: string;
+		commandMessageId?: string;
+		commandTurnUnbound?: boolean;
+		localTurn?: boolean;
+		interaction?: ExactInteractionContinuationIdentity;
+	};
+	/** Background work: the attempt its own pickup opened, which the receipt must name. */
+	expectedAttemptId?: string;
+	/** Background work: its place in SourceLessAttemptGate, checked again as the update starts. */
+	generation?: number;
+}
+
+/**
+ * Why a segment's steps do not go to Activity:
+ * - `outside_room`: there is no room to show them in, so nothing is sent;
+ * - `context_injection`: a run a context injection started leaves nothing in the room (60cf5f00);
+ * - `awaiting_attempt`: the pickup that opens the work's attempt has not answered yet;
+ * - `no_attempt`: background work whose pickup opened no attempt, so there is nothing to file them on;
+ * - `superseded`: newer source-less work opened since, and DevSpec would file them under it.
+ */
+type TrailUnrouted = "outside_room" | "context_injection" | "awaiting_attempt" | "no_attempt" | "superseded";
+type TrailRouting = { route: TrailRoute } | { unrouted: TrailUnrouted; awaitingAttempt?: Promise<string | null> };
+
+/** Work DevSpec sent rather than a person asked for: a notice, a check job, an automation run. */
+function isBackgroundSegment(t: TurnState): boolean {
+	return t.completionNeutral || isNonChatWorkSubject(t.workSubject) || isAutomationSegment(t) || segmentIsQuiet(t);
+}
+
+/**
+ * Where this segment's steps go (item 249a7090). Activity shows in a room, so
+ * outside one nothing is sent. A person's command, prompt or question answer
+ * posts under its own identity. A notice, check job or automation run posts
+ * naming no command, which DevSpec files on the connection's newest working
+ * source-less attempt (post_session_message has no field naming a background
+ * attempt), so it goes only while its own attempt is confirmed and still the
+ * newest source-less work Pi has opened (SourceLessAttemptGate).
+ */
+function trailRoute(t: TurnState): TrailRouting {
+	if (!getBond()?.sessionId) return { unrouted: "outside_room" };
+	if (isBackgroundSegment(t)) {
+		if (t.commandTurnId || t.commandMessageId || t.interaction) return { unrouted: "no_attempt" };
+		if (!sourceLessAttempts.isCurrent(t.workGeneration)) {
+			return { unrouted: t.workGeneration === undefined ? "no_attempt" : "superseded" };
+		}
+		const attemptId = t.workSubjectAttemptId;
+		if (attemptId) return { route: { identity: {}, expectedAttemptId: attemptId, generation: t.workGeneration } };
+		return t.workSubjectPickupReady
+			? { unrouted: "awaiting_attempt", awaitingAttempt: t.workSubjectPickupReady }
+			: { unrouted: "no_attempt" };
+	}
+	if (t.tracker.userKind === "harness" && !t.tracker.harnessSpeechAllowed) return { unrouted: "context_injection" };
+	return {
+		route: {
+			identity: {
+				commandTurnId: t.commandTurnId,
+				commandMessageId: t.commandMessageId,
+				commandTurnUnbound: isCommandTurnUnbound(t),
+				localTurn: isCommandTurnUnbound(t) && !t.interaction,
+				interaction: interactionIdentity(t.interaction),
+			},
+		},
+	};
+}
+
+type TrailSendOutcome = "stored" | "nothing" | "busy" | "in_transit" | "refused" | "stale" | "superseded";
+
+/**
+ * Send the steps DevSpec has not acknowledged, once (item 249a7090).
+ * - Stored: they are acknowledged, and a step that changed again meanwhile
+ *   stays owed. Steps the receipt lists in `step_conflicts` were not stored
+ *   (their numbers belong to other steps in this work): they are not
+ *   acknowledged, they get new numbers and go again; DevSpec's reply is kept
+ *   and what happened is said in plain words.
+ * - Failed in transit (a timeout, a connection error, a lost response: no
+ *   answer from DevSpec at all): nothing is acknowledged, so the same steps go
+ *   again after `trailRetryDelayMs`; a resend is safe because DevSpec replaces a
+ *   step that arrives again under its number.
+ * - Refused (DevSpec answered and did not store them, or filed them under other
+ *   work): Activity for this work stops, and the reason is kept and shown.
+ * - Superseded or stale: newer source-less work opened, or the room changed,
+ *   so there is nowhere left for them; the closing send counts them.
+ * The builder and delivery state are captured up front: a segment boundary can
+ * swap them while this is in flight.
+ */
+async function sendTrailUpdate(t: TurnState, route: TrailRoute): Promise<TrailSendOutcome> {
+	const trail = t.trail;
+	const delivery = t.trailDelivery;
+	const update: TrailUpdate | null = trail.unacknowledged();
+	if (!update) return "nothing";
+	if (!delivery.begin(Date.now())) return "busy";
+	let refusedStatus: TrailStopStatus | undefined;
+	let refusal: PostSessionRefusal | undefined;
+	let conflicts: TrailStepConflicts | undefined;
+	const send = () => postToSession(undefined, {
+		phase: "trail",
+		isCurrent: t.canPost,
+		...route.identity,
+		...(route.expectedAttemptId ? { expectedAttemptId: route.expectedAttemptId } : {}),
+		trailEvents: update.events,
+		timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS,
+		callerOwnsFailure: true,
+		onReceipt: (status, reason) => {
+			if (status !== "stored" && status !== "idempotently_stored") refusedStatus = status;
+			if (reason) refusal = reason;
+		},
+		onStepConflicts: (found) => { conflicts = found; },
+	});
+	// Background work goes through the gate: it starts only while its work is still
+	// the newest source-less work, and newer work waits for it before opening.
+	const sending = route.generation !== undefined ? sourceLessAttempts.run(route.generation, send) : send();
+	if (!sending) {
+		delivery.abandon("superseded");
+		debug("trail superseded", { owedSteps: trail.unacknowledgedCount });
+		return "superseded";
+	}
+	const stored = await sending;
+	if (stored) {
+		trail.acknowledge(update, conflicts?.seqs);
+		delivery.stored(conflicts);
+		if (conflicts) {
+			const renumbered = trail.renumber(conflicts.seqs);
+			debug("trail step conflicts", { conflicts: conflicts.seqs.length, renumbered, firstConflict: conflicts.seqs[0] });
+			const notice = trailStepConflictNotice(conflicts);
+			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+			else console.error(notice);
+		}
+		return "stored";
+	}
+	if (refusedStatus) {
+		delivery.refused(refusedStatus, refusal);
+		const cause = trailRefusalCause(refusal);
+		debug("trail refused", { skipped: refusedStatus === "skipped", rejected: refusedStatus === "rejected", malformed: refusedStatus === "malformed",
+			attemptMismatch: cause === "filed_elsewhere", workClosed: cause === "work_closed", noOpenWork: cause === "no_open_work",
+			notConnected: cause === "not_connected", roomMovedOn: cause === "room_moved_on", notSaved: cause === "not_saved", needsContinuation: cause === "needs_continuation",
+			owedSteps: trail.unacknowledgedCount });
+		const notice = delivery.refusalNotice();
+		if (notice) {
+			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+			else console.error(notice);
+		}
+		return "refused";
+	}
+	if (!t.canPost()) {
+		// The connection or room this segment belonged to changed before DevSpec
+		// answered: there is no longer anywhere for these steps to go.
+		delivery.abandon("room_changed");
+		debug("trail abandoned", { owedSteps: trail.unacknowledgedCount });
+		return "stale";
+	}
+	const waitMs = delivery.failedInTransit(Date.now());
+	debug("trail failed in transit", { failures: delivery.consecutiveFailures, retryInMs: waitMs, owedSteps: trail.unacknowledgedCount });
+	return "in_transit";
+}
+
+/** Why owed steps did not reach the room's Activity, in the person's words. */
+function undeliveredStepsWhy(reason: TrailUnrouted | "room_changed" | "unconfirmed"): string {
+	switch (reason) {
+		case "no_attempt": return "DevSpec did not open a place for this work when it started, so there was nowhere to put them";
+		case "superseded": return "newer work started on this connection first, and DevSpec would have filed them under it";
+		case "room_changed": return "this Pi's connection or room changed before they were sent";
+		default: return "DevSpec did not confirm them";
+	}
+}
+
+/** Count owed steps in the terminal: undelivered steps are never dropped silently. */
+function reportUndeliveredSteps(count: number, reason: TrailUnrouted | "room_changed" | "unconfirmed"): void {
+	const steps = `${count} Activity step${count === 1 ? "" : "s"} from this work`;
+	const warning = reason === "unconfirmed"
+		? `DevSpec remote: ${steps} may be missing from the room's Activity: ${undeliveredStepsWhy(reason)}.`
+		: `DevSpec remote: ${steps} ${count === 1 ? "is" : "are"} missing from the room's Activity: ${undeliveredStepsWhy(reason)}.`;
+	if (safeHasUI(lastCtx)) notify(lastCtx, warning, "warning");
+	else console.error(warning);
+}
+
+/**
+ * Before the post that closes a segment's work (its answer, error or completion),
+ * send every step DevSpec has not acknowledged, so the work is never closed ahead
+ * of its own steps; the closing post itself carries none (item 249a7090).
+ * At most TRAIL_CLOSING_ATTEMPTS sends, waiting `trailRetryDelayMs` after each
+ * failure in transit. Steps that are still owed afterwards, or that had nowhere
+ * to go in the room (no attempt of their own, newer work in the way, the room
+ * changed), are counted in the terminal. A refusal was already reported when it
+ * happened. Outside a room, and for a run a context injection started, nothing
+ * is sent by design: Activity shows only in a room.
+ */
+async function flushTrailBeforeClose(t: TurnState, attempts = TRAIL_CLOSING_ATTEMPTS): Promise<void> {
+	if (!t.trail?.hasUnacknowledged) return;
+	// Decided before the first await: message_start may reuse the segment object.
+	let routing = trailRoute(t);
+	if ("unrouted" in routing && routing.awaitingAttempt) {
+		const generation = t.workGeneration;
+		const attemptId = await routing.awaitingAttempt;
+		routing = !attemptId ? { unrouted: "no_attempt" }
+			: !sourceLessAttempts.isCurrent(generation) ? { unrouted: "superseded" }
+			: { route: { identity: {}, expectedAttemptId: attemptId, generation } };
+	}
+	if (!("route" in routing)) {
+		const owed = t.trail.unacknowledgedCount;
+		debug("trail not sent", { owedSteps: owed, attached: routing.unrouted !== "outside_room" });
+		if (routing.unrouted !== "outside_room" && routing.unrouted !== "context_injection") {
+			reportUndeliveredSteps(owed, routing.unrouted === "awaiting_attempt" ? "no_attempt" : routing.unrouted);
+		}
+		return;
+	}
+	const { route } = routing;
+	// The question receipt that owns this batch closed the turn (canonical receipt takeover).
+	if (t.receiptBatch?.suppressEmptyFallback(t.revision)) return;
+	await t.trailPostFence?.drain();
+	// The closing sends keep their own count: a live resend that was due later
+	// must not hold the answer back longer than the closing schedule says.
+	t.trailDelivery.restartBackoff();
+	for (let sent = 0; sent < attempts && t.trail.hasUnacknowledged && !t.trailDelivery.stopped; sent += 1) {
+		const waitMs = t.trailDelivery.waitMs(Date.now());
+		if (waitMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+		t.trailDelivery.resendNow();
+		const outcome = await sendTrailUpdate(t, route);
+		if (outcome !== "stored" && outcome !== "in_transit") break;
+	}
+	if (t.trail.hasUnacknowledged && !t.trailDelivery.refusedByDevspec) {
+		reportUndeliveredSteps(t.trail.unacknowledgedCount, t.trailDelivery.localStop ?? "unconfirmed");
+	}
 }
 
 /**
@@ -1350,11 +1719,98 @@ async function reportCommandPickup(commandTurnId: string, commandMessageId: stri
 			connection_id: authority.connectionId,
 			command_turn_id: commandTurnId,
 			command_message_id: commandMessageId,
-		}, { timeoutMs: 10_000, lane: "pump", retry: "never",
+		}, { timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, lane: "pump", retry: "never",
 			beforeSend: () => { if (!stillCurrent()) throw new DevspecToolError("Command segment changed before pickup."); },
 		});
 	} catch {
 		/* busy presence, the answer's own completion and lease expiry remain */
+	}
+}
+
+/**
+ * Open or refresh a source-less working attempt for a non-command wake/work
+ * subject (`server_notice`, `system_notice`, `check_job`, `automation_run`, or
+ * sessionless `terminal`) WITHOUT touching any waiting room command (item 2145bd84).
+ * Never mixed with command_turn_id, attempt_id, local_activity_version, speech_scope,
+ * or interaction identity.
+ */
+async function reportWorkSubjectPickup(workSubject: NonCommandWorkSubject, stillCurrent: () => boolean): Promise<string | null> {
+	const active = pump;
+	if (!active || active.stop) return null;
+	const authority = capturePumpAuthority({ generation: active.generation, connectionId: active.bond.connectionId });
+	const resolved = await resolveToken();
+	if (!resolved || !stillCurrent() || pump !== active || active.stop || !isPumpAuthorityCurrent(authority, {
+		generation: active.generation,
+		connectionId: active.bond.connectionId,
+	})) return null;
+	try {
+		const raw = await callDevspec(resolved.token, "report_pickup", {
+			connection_id: authority.connectionId,
+			work_subject: workSubject,
+		}, { timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, lane: "pump", retry: "never",
+			beforeSend: () => { if (!stillCurrent()) throw new DevspecToolError("Work segment changed before pickup."); },
+		});
+		const receipt = unwrapMcpResult(raw);
+		const data = receipt.details && typeof receipt.details === "object" && !Array.isArray(receipt.details)
+			? (receipt.details as Record<string, unknown>) : null;
+		if (receipt.isError || typeof data?.attempt_id !== "string" || !data.attempt_id.trim()) return null;
+		return data.attempt_id.trim();
+	} catch {
+		/* busy presence, heartbeat work_subject and lease expiry remain */
+		return null;
+	}
+}
+
+/**
+ * A wake's pickup is in flight and the pump is still on that wake (item 76d0b6cf).
+ * Until DevSpec answers the pickup, the busy heartbeat and the poll carry neither
+ * busy nor the work subject: either can open a working record of its own, so
+ * sending one beside the pickup opened two records for one wake, and Pi closed only
+ * the one its pickup returned, leaving Working on for the other's five-minute lease.
+ */
+function wakeAdmissionPending(active: PumpState): boolean {
+	return active.admittingWake !== undefined && workSubjectEquals(active.admittingWake, active.workSubject);
+}
+
+function startWorkSubjectPickup(t: TurnState, workSubject: NonCommandWorkSubject): void {
+	// Never call non-command `report_pickup({ work_subject })` while a room command
+	// attempt is still working (directly on this turn or parked waiting on background
+	// work in `activeCommandTurnIdentity`), because the server's non-command pickup
+	// can reuse the latest working attempt and overwrite the room command's subject
+	// (decisions 6459a009 & a2d9f38f).
+	if (
+		t.workSubjectPickupSent ||
+		t.interaction ||
+		t.commandTurnId ||
+		t.commandMessageId ||
+		t.localActivityReady ||
+		activeCommandTurnIdentity
+	) return;
+	const revision = t.revision;
+	t.workSubjectPickupSent = true;
+	// Older background work stops sending now, and this attempt opens only once its
+	// updates in flight have settled, so none of them can land on this work (249a7090).
+	const opening = sourceLessAttempts.open();
+	t.workGeneration = opening.generation;
+	t.workSubjectPickupReady = opening.settled.then(() => reportWorkSubjectPickup(
+		workSubject,
+		() => t.canPost() && t.revision === revision && (turn === t || turn === null),
+	)).then((attemptId) => {
+		if (attemptId && t.revision === revision) {
+			t.workSubjectAttemptId = attemptId;
+		}
+		return attemptId;
+	});
+	// Every wake, in a room or not, holds its busy report until its pickup answers
+	// (wakeAdmissionPending), then reports busy at once.
+	const active = pump;
+	if (active) {
+		active.admittingWake = workSubject;
+		void t.workSubjectPickupReady.finally(() => {
+			if (active.admittingWake !== workSubject) return;
+			delete active.admittingWake;
+			if (pump === active && active.busy && t.canPost() && t.revision === revision && workSubjectEquals(active.workSubject, workSubject)) void beatBusy(true);
+		});
 	}
 }
 
@@ -1378,7 +1834,7 @@ async function reportComplete(reason: string, commandTurnId?: string, commandMes
 			...(localAttemptId ? { attempt_id: localAttemptId } : {}),
 			...(interaction ? exactInteractionContinuationArgs(interaction) : {}),
 			...(prePersistenceFailure ? { interaction_pre_persistence_failure: true } : {}),
-		}, { timeoutMs: 10_000, lane: "pump", ...(interaction && active.bond.connectionCapability ? { connectionCapability: active.bond.connectionCapability } : {}),
+		}, { timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, lane: "pump", ...(interaction && active.bond.connectionCapability ? { connectionCapability: active.bond.connectionCapability } : {}),
 			beforeSend: () => { if (!stillCurrent()) throw new DevspecToolError("Completion observation changed before send."); },
 		});
 		const receipt = unwrapMcpResult(raw);
@@ -1404,9 +1860,17 @@ async function reportComplete(reason: string, commandTurnId?: string, commandMes
 
 /** Freeze identity before awaiting: message_start may reuse the segment object. */
 async function completeTurnActivity(t: TurnState, reason: string, current: () => boolean = t.canPost): Promise<boolean> {
-	const { commandTurnId, commandMessageId, localActivityReady } = t;
+	const { commandTurnId, commandMessageId, localActivityReady, workSubjectPickupSent, workSubjectAttemptId, workSubjectPickupReady } = t;
 	const interaction = interactionIdentity(t.interaction);
 	if (commandTurnId || interaction) return reportComplete(reason, commandTurnId, commandMessageId, false, interaction, false, current);
+	if (workSubjectPickupSent) {
+		// Target the exact source-less attempt_id returned by report_pickup({ work_subject }),
+		// never generic command_turn_unbound: true, so a late finalizer can never close a newer
+		// source-less wake or terminal prompt attempt (requirement 4284a43c).
+		const attemptId = workSubjectAttemptId ?? (workSubjectPickupReady ? await workSubjectPickupReady : null);
+		if (!attemptId || !current()) return false;
+		return reportComplete(reason, undefined, undefined, false, undefined, false, current, attemptId);
+	}
 	const attemptId = await localActivityReady;
 	if (!attemptId || !current()) return false;
 	return reportComplete(reason, undefined, undefined, false, undefined, false, current, attemptId);
@@ -1444,11 +1908,10 @@ export function renderTerminalErrorPost(errorMessage: string): string {
  */
 async function reportTerminalError(t: TurnState, agentStats: AgentStatsReport | null): Promise<void> {
 	if (!t.terminalError) return;
-	// Nobody in the room asked for a quiet run; the provider's error stays in Pi (a868f41f).
-	if (segmentIsQuiet(t)) return;
-	const finalTrail = t.trail.render(FINAL_TRAIL_CHARS, false);
-	const finalEvents = t.trail.events();
-	const activityTrail = finalEvents.length > 0 ? finalTrail : undefined;
+	// Everything read from the segment is read before the first await:
+	// message_start may reuse the segment object for the next input.
+	// Nobody in the room asked for a quiet or notice run; the provider's error stays in Pi (a868f41f).
+	const staysInPi = segmentIsQuiet(t) || t.completionNeutral || (typeof getBond === "function" && !getBond()?.sessionId);
 	const identity = {
 		commandTurnId: t.commandTurnId,
 		commandMessageId: t.commandMessageId,
@@ -1457,16 +1920,44 @@ async function reportTerminalError(t: TurnState, agentStats: AgentStatsReport | 
 		interaction: interactionIdentity(t.interaction),
 	};
 	const message = renderTerminalErrorPost(t.terminalError);
-	let receipt: string | undefined;
+	// The steps go first, whoever woke the run; the error post closes the work and
+	// carries none (item 249a7090).
+	await flushTrailBeforeClose(t);
+	if (staysInPi) return;
+	let receipt: "stored" | "idempotently_stored" | "skipped" | "rejected" | "malformed" | undefined;
+	let errorRefusal: PostSessionRefusal | undefined;
 	const stored = await postToSession(message, {
 		...identity, phase: "error", completeTurn: true, isCurrent: t.canPost,
-		workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined,
-		onReceipt: (status) => { receipt = status; },
+		agentStats: agentStats ?? undefined,
+		callerSurfacesRefusal: true,
+		onReceipt: (status, refusal) => {
+			receipt = status;
+			if (refusal) errorRefusal = refusal;
+		},
 	});
+	if (!stored && errorRefusal && receipt !== "skipped") {
+		const notice = TrailDeliveryState.formatRefusal(errorRefusal, "error", receipt && receipt !== "stored" && receipt !== "idempotently_stored" ? receipt : "refused");
+		if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+		else console.error(notice);
+	}
 	if (receipt === "skipped") {
 		// noop_error: no open bubble existed; the activity is already closed
 		// (turn_error). This second post is transcript-only — omit complete_turn.
-		await postToSession(message, { ...identity, phase: "answer", isCurrent: t.canPost });
+		let fallbackStatus: "skipped" | "rejected" | "malformed" | undefined;
+		let fallbackRefusal: PostSessionRefusal | undefined;
+		const fallbackStored = await postToSession(message, {
+			...identity, phase: "answer", isCurrent: t.canPost,
+			callerSurfacesRefusal: true,
+			onReceipt: (status, refusal) => {
+				if (status !== "stored" && status !== "idempotently_stored") fallbackStatus = status;
+				if (refusal) fallbackRefusal = refusal;
+			},
+		});
+		if (!fallbackStored && fallbackRefusal) {
+			const notice = TrailDeliveryState.formatRefusal(fallbackRefusal, "answer", fallbackStatus ?? "refused");
+			if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+			else console.error(notice);
+		}
 	}
 	// Parity with reportComplete's success cleanup: the server acted on the
 	// command turn (stored it, or completed it via noop_error), so drop the
@@ -1486,12 +1977,16 @@ async function startInteractionContinuation(
 ): Promise<ReturnType<typeof parseInteractionContinuationStartResult>> {
 	if (pump !== active || active.stop) throw new Error("interaction pump authority changed");
 	const authority = capturePumpAuthority({ generation: active.generation, connectionId: active.bond.connectionId });
+	// The continuation's attempt is source-less work: background updates in flight
+	// settle before it opens, and none start after (item 249a7090).
+	await sourceLessAttempts.open().settled;
+	if (pump !== active || active.stop) throw new Error("interaction pump authority changed");
 	const resolved = await resolveToken();
 	if (!resolved) throw new Error("interaction continuation requires authentication");
 	const raw = await callDevspec(resolved.token, "report_pickup", {
 		connection_id: authority.connectionId,
 		...interactionContinuationStartArgs(event),
-	}, { timeoutMs: 10_000, lane: "pump", connectionCapability: active.bond.connectionCapability });
+	}, { timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, lane: "pump", connectionCapability: active.bond.connectionCapability });
 	const { details, isError, text } = unwrapMcpResult(raw);
 	if (isError) throw new Error(text || "exact interaction report_pickup failed");
 	return parseInteractionContinuationStartResult(details);
@@ -1506,12 +2001,40 @@ async function keepInteractionContinuationAlive(run: ExactInteractionRun): Promi
 	const resolved = await resolveToken();
 	if (!resolved || !interactionRunIsLive(run) || !interactionAuthorityCurrent(run.authority)) return false;
 	try {
-		await callDevspec(resolved.token, "report_keepalive", {
+		const raw = await callDevspec(resolved.token, "report_keepalive", {
 			connection_id: run.authority.connectionId,
 			...exactInteractionContinuationArgs(run.identity),
-		}, { timeoutMs: 10_000, lane: "pump", connectionCapability: run.authority.connectionCapability });
+		}, { timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS, lane: "pump", connectionCapability: run.authority.connectionCapability });
+		const { details, isError } = unwrapMcpResult(raw);
+		const record = details && typeof details === "object" && !Array.isArray(details)
+			? (details as Record<string, unknown>)
+			: null;
+		if (isError || record?.renewed === false) {
+			debug("interaction keepalive failed", {
+				isError,
+				renewed: record?.renewed === true,
+				errorPresent: true,
+			});
+			if (record && lastCtx) {
+				notify(
+					lastCtx,
+					TrailDeliveryState.formatRefusal(record, "keepalive", isError ? "rejected" : "refused"),
+					"warning",
+				);
+			}
+			return false;
+		}
 		return interactionRunIsLive(run) && interactionAuthorityCurrent(run.authority);
-	} catch {
+	} catch (error) {
+		const refusal = extractPostSessionRefusal(error instanceof DevspecToolError ? error.raw : null);
+		debug("interaction keepalive failed", { isError: true, renewed: false, errorPresent: true });
+		if (refusal && lastCtx) {
+			notify(
+				lastCtx,
+				TrailDeliveryState.formatRefusal(refusal, "keepalive", "refused"),
+				"warning",
+			);
+		}
 		return false;
 	}
 }
@@ -1530,7 +2053,7 @@ async function releaseInteractionBeforePersistence(run: ExactInteractionRun, rea
 			...exactInteractionContinuationArgs(run.identity),
 			interaction_pre_persistence_failure: true,
 		}, {
-			timeoutMs: 10_000,
+			timeoutMs: TURN_LIFECYCLE_REQUEST_TIMEOUT_MS,
 			lane: "pump",
 			connectionCapability: run.authority.connectionCapability,
 		});
@@ -1562,16 +2085,20 @@ async function releaseInteractionBeforePersistence(run: ExactInteractionRun, rea
  * mid-run close (f0df6c3e) passes false: the bubble is finished, work is not.
  */
 async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | null, why: string, completeTurn = true): Promise<boolean> {
+	// Activity first (item 249a7090): every step DevSpec has not acknowledged goes
+	// before anything below can close this work, and nothing below carries steps.
+	// Where they go (a person's command, or a notice's, check job's or automation's
+	// own attempt) and whether they go at all is trailRoute's.
+	await flushTrailBeforeClose(t);
 	// A notice-woken segment answers its notices, never a command. Its final
-	// message goes to the room as their reply and it reports no transcript,
-	// trail or completion, so it never closes a turn (6aad2b46).
+	// message goes to the room as their reply and it posts no transcript (6aad2b46).
 	if (t.completionNeutral) {
 		if (t.noticeReply) await deliverNoticeReply(t.noticeReply, agentStats, t.tellPerson === true);
 		return false;
 	}
 	if (!remoteRunActivityPolicy(t.completionNeutral).reportTranscript) return false;
-	// A quiet segment (a check job) posts no answer and no trail. If a write of its
-	// own was marked tell_person, its messages already went out as speech (a868f41f).
+	// A quiet segment (a check job) posts no answer. If a write of its own was
+	// marked tell_person, its messages already went out as speech (a868f41f).
 	if (segmentIsQuiet(t)) {
 		// A notice delivered between the steps of a check-job run has no other voice:
 		// the run's final message is its reply, as for a notice run (da5cfae5). Once
@@ -1579,36 +2106,65 @@ async function postSegmentAnswer(t: TurnState, agentStats: AgentStatsReport | nu
 		if (t.noticeReply && t.tellPerson !== true) await deliverNoticeReply(t.noticeReply, agentStats, false);
 		return false;
 	}
-	// The final render rides the answer post (item 9b7455df): the server
-	// REPLACES the fold-merged accumulation with this canonical final render —
-	// every tool closed, the whole segment's thinking — so the preserved
-	// 'Show work' is exact, and one fewer post is spent. It renders at the
-	// larger final cap: the live-tick 12k window would discard earlier rounds
-	// the fold had preserved. A segment with no answer still flushes its
-	// trail the old way so the work is visible.
-	const finalTrail = t.trail.render(FINAL_TRAIL_CHARS, false);
-	const finalEvents = t.trail.events();
-	const activityTrail = finalEvents.length > 0 ? finalTrail : undefined;
 	const plan = t.speechManaged || !getBond()?.sessionId ? { kind: "none" as const } : planSettle(t.tracker, true);
-	debug("settle segment", { completeTurn, planFinal: plan.kind === "final", planMirror: plan.kind === "local_mirror", trailChars: finalTrail.length, answerChars: t.tracker.lastAssistantText.length, pendingBg: t.tracker.pendingBackgroundTasks().length, harness: t.tracker.userKind === "harness", bound: Boolean(t.commandTurnId || t.commandMessageId) });
+	debug("settle segment", { completeTurn, planFinal: plan.kind === "final", planMirror: plan.kind === "local_mirror", owedSteps: t.trail.unacknowledgedCount, answerChars: t.tracker.lastAssistantText.length, pendingBg: t.tracker.pendingBackgroundTasks().length, harness: t.tracker.userKind === "harness", bound: Boolean(t.commandTurnId || t.commandMessageId) });
 	// Context-injection / leftover harness segments never leave room content
-	// (60cf5f00). A background-completion wake MAY speak (its own bubble) and
-	// flushes its trail like any segment.
+	// (60cf5f00). A background-completion wake MAY speak (its own bubble), and
+	// its steps went to Activity above like any segment's.
 	if (t.tracker.userKind === "harness" && !t.tracker.harnessSpeechAllowed) return false;
+	const surfaceRefusal = (
+		label: "trail" | "answer" | "local prompt" | "error" | "message",
+		status: "skipped" | "rejected" | "malformed" | undefined,
+		refusal: PostSessionRefusal | undefined,
+	): void => {
+		if (!refusal) return;
+		const notice = TrailDeliveryState.formatRefusal(refusal, label, status ?? "refused");
+		if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+		else console.error(notice);
+	};
 	if (plan.kind === "final") {
-		// phase 'answer' closes the trail bubble (preserved as "Show work").
+		// phase 'answer' closes the work; DevSpec keeps the steps it already holds.
 		const localTurn = isCommandTurnUnbound(t) && !t.interaction;
-		return await postToSession(plan.message, { phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId, commandTurnUnbound: isCommandTurnUnbound(t), localTurn, interaction: interactionIdentity(t.interaction), workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined });
+		let status: "skipped" | "rejected" | "malformed" | undefined;
+		let refusal: PostSessionRefusal | undefined;
+		const stored = await postToSession(plan.message, {
+			phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId,
+			commandTurnUnbound: isCommandTurnUnbound(t), localTurn, interaction: interactionIdentity(t.interaction),
+			agentStats: agentStats ?? undefined,
+			callerSurfacesRefusal: true,
+			onReceipt: (s, r) => {
+				if (s !== "stored" && s !== "idempotently_stored") status = s;
+				if (r) refusal = r;
+			},
+		});
+		if (!stored) surfaceRefusal("answer", status, refusal);
+		return stored;
 	} else if (plan.kind === "local_mirror") {
-		const promptStored = await postToSession(plan.prompt, { turnKind: "local_prompt", localTurn: true, isCurrent: t.canPost });
-		const answerStored = await postToSession(plan.answer, { phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId, commandTurnUnbound: isCommandTurnUnbound(t), localTurn: true, interaction: interactionIdentity(t.interaction), workTrail: activityTrail, trailEvents: finalEvents, agentStats: agentStats ?? undefined });
+		let promptStatus: "skipped" | "rejected" | "malformed" | undefined;
+		let promptRefusal: PostSessionRefusal | undefined;
+		const promptStored = await postToSession(plan.prompt, {
+			turnKind: "local_prompt", localTurn: true, isCurrent: t.canPost,
+			callerSurfacesRefusal: true,
+			onReceipt: (s, r) => {
+				if (s !== "stored" && s !== "idempotently_stored") promptStatus = s;
+				if (r) promptRefusal = r;
+			},
+		});
+		if (!promptStored) surfaceRefusal("local prompt", promptStatus, promptRefusal);
+		let answerStatus: "skipped" | "rejected" | "malformed" | undefined;
+		let answerRefusal: PostSessionRefusal | undefined;
+		const answerStored = await postToSession(plan.answer, {
+			phase: "answer", completeTurn, isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId,
+			commandTurnUnbound: isCommandTurnUnbound(t), localTurn: true, interaction: interactionIdentity(t.interaction),
+			agentStats: agentStats ?? undefined,
+			callerSurfacesRefusal: true,
+			onReceipt: (s, r) => {
+				if (s !== "stored" && s !== "idempotently_stored") answerStatus = s;
+				if (r) answerRefusal = r;
+			},
+		});
+		if (!answerStored) surfaceRefusal("answer", answerStatus, answerRefusal);
 		return promptStored && answerStored;
-	}
-	if (t.trailDelivery.dirty && !t.trailDelivery.blocked && activityTrail && !t.receiptBatch.suppressEmptyFallback(t.revision)) {
-		const snapshot = t.trailDelivery.begin();
-		if (snapshot === null) return false;
-		const stored = await postToSession(activityTrail, { phase: "trail", isCurrent: t.canPost, commandTurnId: t.commandTurnId, commandMessageId: t.commandMessageId, commandTurnUnbound: isCommandTurnUnbound(t), localTurn: isCommandTurnUnbound(t) && !t.interaction, interaction: interactionIdentity(t.interaction), trailEvents: finalEvents });
-		t.trailDelivery.finish(snapshot, stored);
 	}
 	return false;
 }
@@ -1688,7 +2244,7 @@ async function postCapturedNoticeReply(capture: NoticeReplyCapture, agentStats: 
 				return { raw: await callDevspec(resolved.token, "post_session_message", args, { lane: "pump",
 					beforeSend: () => { if (current()?.connectionId !== capture.connectionId) throw new Error("this Pi's DevSpec connection changed before sending"); } }) };
 			} catch (error) {
-				if (error instanceof DevspecToolError) return { refusal: error.message };
+				if (error instanceof DevspecToolError) return { refusal: error.message, raw: error.raw };
 				throw error;
 			}
 		},
@@ -1704,7 +2260,7 @@ async function postCapturedNoticeReply(capture: NoticeReplyCapture, agentStats: 
  * the room shows a reply with its card, a quiet housekeeping entry or nothing.
  * The post binds to no command, turn or attempt, so the command is untouched.
  */
-async function answerSteeredNotices(message: string): Promise<{ ok: boolean; text: string }> {
+async function answerSteeredNotices(message: string): Promise<{ ok: boolean; text: string; refusal?: Record<string, unknown> }> {
 	const capture = turn?.steeredNotices;
 	if (!capture || capture.noticeIds.length === 0) return { ok: false, text: NO_NOTICE_WAITING };
 	const noticeIds = [...capture.noticeIds];
@@ -1720,7 +2276,7 @@ async function answerSteeredNotices(message: string): Promise<{ ok: boolean; tex
 		capture.noticeIds = capture.noticeIds.filter((id) => !noticeIds.includes(id));
 		capture.finalText = null;
 	}
-	return { ok: result.ok, text: result.text };
+	return { ok: result.ok, text: result.text, ...(result.refusal ? { refusal: result.refusal } : {}) };
 }
 
 /**
@@ -1810,7 +2366,7 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
 	const t = turn;
 	if (!t) return;
 	if (t.interval) clearInterval(t.interval);
-	const interval = setInterval(trailTick, TRAIL_INTERVAL_MS);
+	const interval = setInterval(trailTick, TRAIL_TICK_MS);
 	if (typeof interval.unref === "function") interval.unref();
 	const next = new TurnTracker(pendingBackgroundTaskIds);
 	if (t.tracker.userText && !t.completionNeutral) next.carryUser(t.tracker.userText, t.tracker);
@@ -1831,6 +2387,13 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
 		commandTurnId: t.commandTurnId,
 		commandMessageId: t.commandMessageId,
 		localActivityReady: t.localActivityReady,
+		...(completeTurn ? {} : {
+			workSubject: t.workSubject,
+			workSubjectPickupSent: t.workSubjectPickupSent,
+			workSubjectAttemptId: t.workSubjectAttemptId,
+			workSubjectPickupReady: t.workSubjectPickupReady,
+			workGeneration: t.workGeneration,
+		}),
 		...(t.requestKind ? { requestKind: t.requestKind } : {}),
 		completionNeutral: t.completionNeutral,
 		// The run goes on, and so does the chance to answer what was steered into it.
@@ -1870,28 +2433,33 @@ function splitTurnAtBoundary(why = "boundary", completeTurn = true): void {
  */
 async function beatBusy(busy: boolean, agentStats?: AgentStatsReport | null): Promise<void> {
 	const active = pump;
-	if (!active || active.stop || systemNoticeRunActive) return;
+	if (!active || active.stop) return;
+	refreshActivityStatus(active);
 	const interaction = activeInteractionRun(active);
 	if (interaction) {
 		if (busy) await keepInteractionContinuationAlive(interaction);
 		return;
 	}
 	const resolved = await resolveToken();
-	if (!resolved) return;
+	if (!resolved || active !== pump || active.stop || busy !== active.busy || (busy && wakeAdmissionPending(active))) return;
 	const refusal = usageRefusal.statusField(Date.now());
+	const subjectField = workSubjectWireField(busy, active.workSubject, active.workSubjectNeedsClear);
 	try {
 		await callDevspec(resolved.token, "heartbeat_connection", {
 			connection_id: active.bond.connectionId,
 			status: "live",
 			busy,
 			agent_name: AGENT_NAME,
-			// Progress evidence (item 0b8035ac): the server renews the working
-			// lease only while this marker keeps changing.
+			// Progress evidence (item 0b8035ac; 24-hour last-resort bound, decision 6459a009).
 			progress_marker: currentProgressMarker(),
+			...subjectField,
 			...(agentStats ? { agent_stats: agentStats } : {}),
 			...refusal,
 		}, { lane: "pump" });
 		usageRefusal.delivered(refusal);
+		if (!busy && subjectField.work_subject === null && !active.busy && active.workSubject === null) {
+			active.workSubjectNeedsClear = false;
+		}
 	} catch {
 		/* presence is best-effort — the next poll re-asserts */
 	}
@@ -2117,6 +2685,15 @@ async function stopPump(ctx: ExtensionContext | null, reason: "local_stop" | "ow
 	active.pendingInteractionReleases.clear();
 	systemNoticeTurnPending = false;
 	systemNoticeRunActive = false;
+	pendingSystemNoticeWorkSubject = null;
+	nextRunWorkSubject = null;
+	parkedWorkSubject = null;
+	parkedWorkSubjectAttemptId = undefined;
+	parkedWorkSubjectPickupReady = undefined;
+	parkedWorkGeneration = undefined;
+	active.workSubject = null;
+	active.workSubjectNeedsClear = false;
+	refreshActivityStatus(active);
 	revokeSystemNoticeState(active.systemNoticeKey);
 	active.automationQueue.invalidate();
 	dropWaitingCheckJobs(active);
@@ -2134,6 +2711,7 @@ async function stopPump(ctx: ExtensionContext | null, reason: "local_stop" | "ow
 	pump = null;
 	pi_syncBackgroundScope();
 	commandTurnBindings.clear();
+	pendingWorkSubjects.clear();
 	clearDealtRefs();
 	activeCommandStyles.clear();
 	pendingBackgroundTaskIds.clear();
@@ -2614,6 +3192,45 @@ function waitForWake(active: PumpState, safetyMs: number): Promise<void> {
 }
 
 /**
+ * A check-in failed without ending the bond (item da977c8d): back off, then owe
+ * the pump one check-in. The wake that started this lap was used up before the
+ * check-in failed, so nothing it announced has been read; without this the next
+ * lap would wait for a fresh wake or the PUSH_SAFETY_MS tick. Signalling the gate
+ * itself (not signalWake) coalesces with any real wake that lands during the
+ * back-off, and leaves the busy-boundary replay latch alone: this is not news
+ * from DevSpec. A plain sleep, not a wake wait: reconnect attempts signal wakes
+ * during an outage and would otherwise cut every back-off short.
+ */
+async function retryAfterPollFailure(active: PumpState): Promise<void> {
+	active.pollFailures += 1;
+	await new Promise((resolve) => setTimeout(resolve, pollFailureBackoffMs(active.pollFailures)));
+	if (pump !== active || active.stop) return;
+	active.wakeGate.signal();
+}
+
+/** The lap's package was handled: the next failure starts the back-off from the bottom. */
+function pollLapCompleted(active: PumpState): void {
+	active.pollFailures = 0;
+}
+
+/**
+ * Did DevSpec answer "nothing new" without having checked the room (item
+ * da977c8d, DevSpecV2 #1681)? A server whose every marker read failed still
+ * answers changed:false, and says so with `marker_read: "unavailable"`; that
+ * answer covers nothing, so the check-in failed and the wake it answered is
+ * still owed.
+ *
+ * Only the explicit "unavailable" counts. An older server (production until its
+ * release) sends no `marker_read` at all: treating its absence as a failure
+ * would turn every ordinary "nothing new" from that server into a retry.
+ */
+export function pollCheckedNothing(payload: unknown): boolean {
+	if (!payload || typeof payload !== "object") return false;
+	const response = payload as { changed?: unknown; marker_read?: unknown };
+	return response.changed === false && response.marker_read === "unavailable";
+}
+
+/**
  * The stream dropped unexpectedly (or failed to connect). Reconnect with
  * bounded backoff (item 8b0c162b) — a proxy hiccup must not cost the bond its
  * fast lane for the rest of its life. Only when quick retries are exhausted do
@@ -2809,7 +3426,15 @@ async function deliverAutomationRun(
 		name: typeof root?.automation_name === "string" ? root.automation_name : undefined,
 	});
 	paintStatus(ctx);
-	pi_send(message, ctx.isIdle() ? "now" : "followUp");
+	const subject = workSubjectForAutomationRun(root);
+	rememberActivity(subject, automationActivity(root?.automation_name));
+	pendingWorkSubjects.remember(message, subject);
+	try {
+		pi_send(message, ctx.isIdle() ? "now" : "followUp");
+	} catch (error) {
+		pendingWorkSubjects.forget(message, subject);
+		throw error;
+	}
 }
 
 /**
@@ -2847,7 +3472,16 @@ function pumpWaitingCheckJobs(active: PumpState, ctx: ExtensionContext): void {
 				send: (jobs) => {
 					// The run this starts is not active yet: hold a second wake until it is.
 					checkJobPickupHoldUntil = Date.now() + CHECK_JOB_PICKUP_HOLD_MS;
-					pi_send(formatCheckJobsMessage(jobs.map((job) => job.envelope), active.bond.codename ?? "this agent", { helpers: active.checkJobHelpers }), "now");
+					const message = formatCheckJobsMessage(jobs.map((job) => job.envelope), active.bond.codename ?? "this agent", { helpers: active.checkJobHelpers });
+					const subject = workSubjectForCheckJobs(jobs);
+					for (const job of jobs) rememberActivity(workSubjectForCheckJobs([job]), checkJobActivity(job.envelope));
+					pendingWorkSubjects.remember(message, subject);
+					try {
+						pi_send(message, "now");
+					} catch (error) {
+						pendingWorkSubjects.forget(message, subject);
+						throw error;
+					}
 					notify(ctx, `DevSpec remote: ${jobs.length === 1 ? "check job" : `${jobs.length} check jobs`} delivered.`);
 				},
 			});
@@ -2903,6 +3537,8 @@ function steerWaitingBetweenSteps(active: PumpState, outcome: string): void {
 	if (!batch) return;
 	const roomAttached = Boolean(active.bond.sessionId);
 	const inRunningTurn = !segmentAnswersNobody(turn);
+	for (const job of batch.checkJobs) rememberActivity(workSubjectForCheckJobs([job]), checkJobActivity(job.envelope));
+	rememberNoticeActivities(notices);
 	const details: BetweenStepDetails = {
 		delivery_id: batch.deliveryId,
 		check_job_ids: batch.checkJobs.map((job) => job.id),
@@ -3202,10 +3838,15 @@ async function reviveRecoverableBond(
 			// A replacement row is different authority: pending bindings for the old
 			// connection's turns must not be inherited here (item 6f4136d8).
 			commandTurnBindings.clear();
+			pendingWorkSubjects.clear();
 			clearDealtRefs();
 			activeCommandStyles.clear();
 			pendingBackgroundTaskIds.clear();
 			activeCommandTurnIdentity = null;
+			parkedWorkSubject = null;
+			active.workSubject = null;
+			active.workSubjectNeedsClear = false;
+			refreshActivityStatus(active);
 			active.advisoryCarry = [];
 			active.attachmentRetryAttempts.clear();
 			active.automationQueue.invalidate();
@@ -3392,7 +4033,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 				continue;
 			}
 			active.errors += 1;
-			await new Promise((resolve) => setTimeout(resolve, ERROR_BACKOFF_MS));
+			await retryAfterPollFailure(active);
 			continue;
 		}
 		if (pushMode && active.pushClosed) {
@@ -3462,6 +4103,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 		const commandHandoffReady = commandOfferNegotiated && !interactionEventAck ? pi_commandHandoffReady(active, ctx) : null;
 		let payload: unknown;
 		const refusal = usageRefusal.statusField(Date.now());
+		const pollWorkSubject = workSubjectWireField(active.busy, active.workSubject, active.workSubjectNeedsClear);
 		try {
 			const raw = await callDevspec(
 				token,
@@ -3500,7 +4142,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 					...(interactionEventAck && (active.busy || active.runtimeOccupancy.isBusy()) ? { catch_up: true } : {}),
 					// Generic busy projection is forbidden for exact interaction attempts;
 					// their lease is refreshed with report_keepalive and exact tuple.
-					...(!activeInteractionRun(active) ? { busy: active.busy, progress_marker: currentProgressMarker() } : {}),
+					...(!activeInteractionRun(active) && !wakeAdmissionPending(active) ? { busy: active.busy, progress_marker: currentProgressMarker(), ...pollWorkSubject } : {}),
 					listener_armed: true,
 					agent_name: AGENT_NAME,
 					agent_stats: runtimeAgentStats(ctx),
@@ -3520,6 +4162,9 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 				throw new Error(text || "poll_connection failed");
 			}
 			usageRefusal.delivered(refusal);
+			if (!active.busy && pollWorkSubject.work_subject === null && active.workSubject === null) {
+				active.workSubjectNeedsClear = false;
+			}
 			payload = details;
 			if (notifiedDegraded) {
 				notifiedDegraded = false;
@@ -3575,7 +4220,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 				notify(ctx, "DevSpec remote: connection troubled — retrying automatically. /devspec.remote reconnect to retry now.", "warning");
 			}
 			void beatBusy(active.busy);
-			await new Promise((r) => setTimeout(r, ERROR_BACKOFF_MS));
+			await retryAfterPollFailure(active);
 			continue;
 		}
 
@@ -3600,7 +4245,17 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 				notifiedFallback = false;
 				continue;
 			}
-			await new Promise((r) => setTimeout(r, ERROR_BACKOFF_MS));
+			await retryAfterPollFailure(active);
+			continue;
+		}
+
+		// "Nothing new" from a server that could not read the room checked nothing:
+		// a failed check-in, retried on the same growing back-off. The streak is not
+		// reset, because nothing was handled.
+		if (pollCheckedNothing(payload)) {
+			active.errors += 1;
+			debug("poll answered without checking the room", { errors: active.errors });
+			await retryAfterPollFailure(active);
 			continue;
 		}
 
@@ -3612,7 +4267,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 		} catch (error) {
 			active.errors += 1;
 			debug("interaction event payload rejected", { errors: active.errors, errorPresent: Boolean(error) });
-			await new Promise((resolve) => setTimeout(resolve, ERROR_BACKOFF_MS));
+			await retryAfterPollFailure(active);
 			continue;
 		}
 		if (interactionEventAck) {
@@ -3642,10 +4297,15 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 			// A new room (or detach) invalidates pending bindings for the old room's
 			// turns: identical terminal text must not inherit them (item 6f4136d8).
 			commandTurnBindings.clear();
+			pendingWorkSubjects.clear();
 			clearDealtRefs();
 			activeCommandStyles.clear();
 			pendingBackgroundTaskIds.clear();
 			activeCommandTurnIdentity = null;
+			parkedWorkSubject = null;
+			active.workSubject = null;
+			active.workSubjectNeedsClear = false;
+			refreshActivityStatus(active);
 			const next = {
 				...active.bond,
 				sessionId: serverSessionId ?? undefined,
@@ -3736,7 +4396,9 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 			if (!await applyInteractionEvent(active, ctx, interactionEvent)) {
 				active.errors += 1;
 				debug("interaction event exact-workflow guard rejected", { errors: active.errors });
-				await new Promise((resolve) => setTimeout(resolve, ERROR_BACKOFF_MS));
+				await retryAfterPollFailure(active);
+			} else {
+				pollLapCompleted(active);
 			}
 			// The server's event-only lane intentionally carries no canonical ingress,
 			// dispatch, notice, cursor, control, plan, trail, or activity payload.
@@ -3777,9 +4439,24 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 			if (unreadable) {
 				active.unreadableIngressReported = unreadable.key;
 				notify(ctx, unreadable.local, "error");
-				void postToSession(unreadable.room, { commandTurnUnbound: true });
+				let unreadableStatus: "skipped" | "rejected" | "malformed" | undefined;
+				let unreadableRefusal: PostSessionRefusal | undefined;
+				void postToSession(unreadable.room, {
+					commandTurnUnbound: true,
+					callerSurfacesRefusal: true,
+					onReceipt: (s, r) => {
+						if (s !== "stored" && s !== "idempotently_stored") unreadableStatus = s;
+						if (r) unreadableRefusal = r;
+					},
+				}).then(stored => {
+					if (!stored && unreadableRefusal) {
+						const notice = TrailDeliveryState.formatRefusal(unreadableRefusal, "message", unreadableStatus ?? "refused");
+						if (safeHasUI(ctx)) notify(ctx, notice, "warning");
+						else console.error(notice);
+					}
+				});
 			}
-			await new Promise((resolve) => setTimeout(resolve, ERROR_BACKOFF_MS));
+			await retryAfterPollFailure(active);
 			continue;
 		}
 		if (pkg.canonicalState === "valid") active.unreadableIngressReported = undefined;
@@ -3821,7 +4498,7 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 			if (!acceptSystemNotices(active.systemNoticeKey, pkg.systemNotices)) {
 				active.errors += 1;
 				debug("system notice memory queue rejected", { errors: active.errors, count: pkg.systemNotices.length });
-				await new Promise((resolve) => setTimeout(resolve, ERROR_BACKOFF_MS));
+				await retryAfterPollFailure(active);
 				continue;
 			}
 			// This independent point advances only after the entire validated batch is
@@ -4096,6 +4773,9 @@ async function pumpLoop(ctx: ExtensionContext): Promise<void> {
 		const dispatches = (payload as { dispatches?: unknown[] } | null)?.dispatches ?? [];
 		for (const dispatch of dispatches) enqueueDispatch(active, token, dispatch, ctx);
 		if (pkg.dispatchCursor) active.dispatchCursor = pkg.dispatchCursor;
+		// A command that could not be delivered retries on its own clock below; the
+		// check-in that brought it succeeded.
+		pollLapCompleted(active);
 		if (commandRetryDelayMs > 0 && pump === active && !active.stop) {
 			await new Promise((resolve) => setTimeout(resolve, commandRetryDelayMs));
 			if (pump === active && !active.stop) signalWake(active);
@@ -4248,8 +4928,11 @@ async function bondNow(ctx: ExtensionContext, sessionArg?: string, project?: Pro
 		connectionIdentity,
 		systemNoticeKey,
 		busy: false,
+		workSubject: null,
+		workSubjectNeedsClear: false,
 		stop: false,
 		errors: 0,
+		pollFailures: 0,
 		synced: false,
 		seenOwnerCommands: new SeenOwnerCommands(),
 		advisoryCarry: [],
@@ -4495,10 +5178,11 @@ export default function (pi: ExtensionAPI) {
 	};
 	const currentBackgroundScope = (): BackgroundWorkScope | null => {
 		const active = pump;
-		if (!active || active.stop || !active.bond.sessionId || !active.bond.speechAttachmentId ||
-			lastCtx?.sessionManager.getSessionId() !== active.localSessionId) return null;
-		return { nativeSessionId: active.localSessionId, connectionId: active.bond.connectionId,
-			sessionId: active.bond.sessionId, attachmentId: active.bond.speechAttachmentId };
+		if (!active || active.stop || lastCtx?.sessionManager.getSessionId() !== active.localSessionId) return null;
+		const { connectionId, sessionId, speechAttachmentId } = active.bond;
+		const base = { nativeSessionId: active.localSessionId, connectionId };
+		if (!sessionId) return { ...base, sessionId: null, attachmentId: speechAttachmentId ?? null };
+		return speechAttachmentId ? { ...base, sessionId, attachmentId: speechAttachmentId } : null;
 	};
 	type PendingOffer = { offer: CommandOffer; scope: CommandOfferScope; run: ExactInteractionRun; epoch: number;
 		materialised: MaterialisedAttachment[]; budgetUsed: number; preparing: Promise<void>; ready: Record<string, unknown> | null };
@@ -4521,7 +5205,7 @@ export default function (pi: ExtensionAPI) {
 	pi_offerAlreadyAborted = source => offerBudget.has(source);
 	pi_offerCanonicalReceived = commands => {
 		const scope = currentBackgroundScope();
-		if (!scope) return;
+		if (!hasRoomAttachment(scope)) return;
 		try { for (const command of commands) offerBudget.received(command.id, scope, (type, data) => pi.appendEntry(type, data)); }
 		catch { debug("command offer preparation failed", { errorPresent: true }); } // never replay an accepted send for a journal failure
 	};
@@ -4546,7 +5230,7 @@ export default function (pi: ExtensionAPI) {
 		let ownedState: PendingOffer | null = null;
 		try {
 			const scope = currentBackgroundScope();
-			if (!scope || pump !== active || active.stop) return;
+			if (!hasRoomAttachment(scope) || pump !== active || active.stop) return;
 			const parsed = parseCommandOfferPoll(payload, scope);
 			if (!parsed.supported) return;
 			if (parsed.stale) { void clearOffer(); signalWake(active); }
@@ -4626,7 +5310,7 @@ export default function (pi: ExtensionAPI) {
 		if (!candidate || completingBackground) return;
 		const { settled, active } = candidate;
 		// Local work must have started admission before execution, never at drain.
-		if (!settled.interaction && (!settled.commandTurnId || !settled.commandMessageId) && !settled.localActivityReady) return;
+		if (!settled.interaction && (!settled.commandTurnId || !settled.commandMessageId) && !settled.localActivityReady && !settled.workSubjectPickupSent) return;
 		const current = () => parkedBackground === candidate && pump === active && !active.stop &&
 			foregroundEpoch === candidate.epoch && observationScope !== null &&
 			backgroundScopeKey(observationScope) === candidate.scope && settled.canPost() &&
@@ -4638,9 +5322,24 @@ export default function (pi: ExtensionAPI) {
 			await candidate.ready;
 			if (!current()) return;
 			const completed = await completeTurnActivity(settled, "turn_end", current);
-			if (completed && current()) {
+			// If a non-command pickup (`workSubjectPickupSent`) or local activity admission
+			// never returned a server `attempt_id`, there is no server attempt to close —
+			// never send generic `report_complete`, and still clear local busy and wake
+			// subject truthfully once all owned background work has finished (task 4284a43c).
+			let noServerAttemptOpened = false;
+			if (!completed && !settled.interaction && !settled.commandTurnId) {
+				if (settled.workSubjectPickupSent) {
+					const attemptId = settled.workSubjectAttemptId ?? (settled.workSubjectPickupReady ? await settled.workSubjectPickupReady : null);
+					noServerAttemptOpened = !attemptId;
+				} else if (settled.localActivityReady) {
+					noServerAttemptOpened = !(await settled.localActivityReady);
+				}
+			}
+			if ((completed || noServerAttemptOpened) && current()) {
 				parkedBackground = null;
+				parkedWorkSubject = null;
 				active.busy = false;
+				setPumpWorkSubject(active, null);
 				void beatBusy(false);
 				signalWake(active);
 			}
@@ -4650,6 +5349,8 @@ export default function (pi: ExtensionAPI) {
 	const applyBackgroundObservation = (observation: BackgroundObservation): void => {
 		const scope = currentBackgroundScope();
 		if (restoringBackground || !scope || observation.scope !== backgroundScopeKey(scope)) return;
+		const prevPendingSize = pendingBackgroundTaskIds.size;
+		let stateChanged = false;
 		for (const id of observedIds) pendingBackgroundTaskIds.delete(id);
 		observedIds.clear();
 		for (const task of observation.tasks) {
@@ -4657,11 +5358,13 @@ export default function (pi: ExtensionAPI) {
 			if (task.state === "running" || task.state === "unknown") pendingBackgroundTaskIds.add(task.id);
 			const stateKey = `${task.startTime}:${task.state}`;
 			if (journalStates.get(task.id) === stateKey) continue;
+			stateChanged = true;
 			try {
 				pi.appendEntry(BACKGROUND_WORK_ENTRY, backgroundWorkEntry(scope, task));
 				journalStates.set(task.id, stateKey);
 			} catch { debug("background observation persistence failed", { errorPresent: true }); }
 		}
+		if (stateChanged || pendingBackgroundTaskIds.size !== prevPendingSize) noteProgressEvent();
 		debug("background observation", { pendingBg: pendingBackgroundTaskIds.size,
 			unknown: observation.tasks.filter(task => task.state === "unknown").length });
 		// Item 7a4d04fd: work the provider reports killed will not wake the agent;
@@ -4682,6 +5385,16 @@ export default function (pi: ExtensionAPI) {
 		void completeObservedIdle();
 	};
 	const backgroundObserver = new BackgroundWorkObserver(pi.events, applyBackgroundObservation);
+	let lastSubagentFleetSignature: string | null = null;
+	const noteSubagentFleetProgress = (snapshot: SubagentFleetSnapshot): void => {
+		// Exclude wall-clock durationMs/observedAt: an unchanged wedged subagent must NOT
+		// artificially advance progress_marker and defeat the 24-hour staleness bound (6459a009).
+		const sig = `${snapshot.totalActive}:${snapshot.omitted}:${snapshot.children.map((c) => `${c.key}:${c.status}:${c.agent}:${c.model ?? ""}`).join("|")}`;
+		if (sig !== lastSubagentFleetSignature) {
+			lastSubagentFleetSignature = snapshot.totalActive > 0 ? sig : null;
+			if (snapshot.totalActive > 0) noteProgressEvent();
+		}
+	};
 	pi_backgroundInputPending = () => { foregroundEpoch += 1; parkedBackground = null; settledInteractionForOffer = null; };
 	pi_syncBackgroundScope = () => {
 		const scope = currentBackgroundScope();
@@ -4690,9 +5403,10 @@ export default function (pi: ExtensionAPI) {
 		pi_backgroundInputPending();
 		for (const id of observedIds) pendingBackgroundTaskIds.delete(id);
 		observedIds.clear(); journalStates.clear(); launchScopes.clear();
+		lastSubagentFleetSignature = null;
 		observationScope = scope;
 		void clearOffer();
-		offerBudget.bind(scope, lastCtx?.sessionManager.getBranch() ?? []);
+		offerBudget.bind(hasRoomAttachment(scope) ? scope : null, lastCtx?.sessionManager.getBranch() ?? []);
 		restoringBackground = true;
 		try {
 			backgroundObserver.bind(key);
@@ -4706,6 +5420,10 @@ export default function (pi: ExtensionAPI) {
 		try {
 			pi_syncBackgroundScope();
 			await backgroundObserver.refresh();
+			// Do NOT unconditionally call noteProgressEvent() on an unchanged "running"
+			// background task: applyBackgroundObservation already bumps progress_marker
+			// when task states or pending counts actually change, so a wedged process
+			// cannot renew Working forever past the 24-hour last-resort bound (6459a009).
 			await completeObservedIdle();
 		} catch { debug("background observation reconciliation failed", { errorPresent: true }); }
 	};
@@ -4720,6 +5438,7 @@ export default function (pi: ExtensionAPI) {
 			if (turn !== trackedTurn || trackedTurn.revision !== expectedRevision) return "stale";
 		}
 		if (!snapshot) return "unknown";
+		noteSubagentFleetProgress(snapshot);
 		if (snapshot.totalActive > 0) {
 			trackedTurn.tracker.noteBackgroundTask(SUBAGENT_FLEET_TASK_ID);
 			return "active";
@@ -4732,7 +5451,8 @@ export default function (pi: ExtensionAPI) {
 		void subagentFleet.refresh().then((snapshot) => {
 			// A late optional-RPC reply must never mutate a later delivery segment.
 			if (!snapshot || turn !== trackedTurn) return;
-			if (trackedTurn.trail.applySubagentFleet(toolCallId, snapshot)) trackedTurn.trailDelivery.markDirty();
+			noteSubagentFleetProgress(snapshot);
+			trackedTurn.trail.applySubagentFleet(toolCallId, snapshot);
 		});
 	};
 	pi_appendControlResult = entry => { pi.appendEntry(CONTROL_RESULT_ENTRY, entry); };
@@ -4773,6 +5493,8 @@ export default function (pi: ExtensionAPI) {
 		// Called only after the pump proves idle; triggerTurn starts a fresh
 		// harness-attributed run from this model-visible custom message.
 		systemNoticeTurnPending = true;
+		pendingSystemNoticeWorkSubject = workSubjectForNotices(details.notices);
+		rememberNoticeActivities(details.notices);
 		try {
 			pi.sendMessage({
 				customType: SYSTEM_NOTICE_CUSTOM_TYPE,
@@ -4782,6 +5504,7 @@ export default function (pi: ExtensionAPI) {
 			}, { triggerTurn: true });
 		} catch (error) {
 			systemNoticeTurnPending = false;
+			pendingSystemNoticeWorkSubject = null;
 			throw error;
 		}
 	};
@@ -4899,6 +5622,11 @@ export default function (pi: ExtensionAPI) {
 		const completionNeutral = occupancy?.kind === "system_notice";
 		const activityPolicy = remoteRunActivityPolicy(completionNeutral);
 		const interactionRun = newInteractionRun ?? (occupancy?.kind === "interaction" ? continuedInteractionRun : undefined);
+		const noticeWorkSubject = completionNeutral
+			? (pendingSystemNoticeWorkSubject ?? (isNonCommandWorkSubject(turn?.workSubject) ? turn.workSubject : null) ?? (isNonCommandWorkSubject(active?.workSubject) ? active.workSubject : null))
+			: null;
+		const queuedSubject = !completionNeutral && !newInteractionRun ? nextRunWorkSubject : null;
+		nextRunWorkSubject = null;
 		systemNoticeRunActive = completionNeutral;
 
 		if (newInteractionRun) {
@@ -4922,13 +5650,18 @@ export default function (pi: ExtensionAPI) {
 			return;
 		} else if (active && activityPolicy.reportPresence) {
 			active.busy = true;
+			if (noticeWorkSubject) setPumpWorkSubject(active, noticeWorkSubject);
+			else if (queuedSubject) setPumpWorkSubject(active, queuedSubject);
 			void beatBusy(true);
 		}
 
 		// The run begins — the delivery unit. Turn state is born here (or on
 		// the first attached turn_start after a mid-run attach), never per round.
 		ensureTurn();
-		if (turn && completionNeutral) turn.completionNeutral = true;
+		if (turn && completionNeutral) {
+			turn.completionNeutral = true;
+			if (noticeWorkSubject) turn.workSubject = noticeWorkSubject;
+		}
 		if (turn && newInteractionRun) {
 			turn.interaction = newInteractionRun;
 			turn.commandTurnId = undefined;
@@ -4939,11 +5672,13 @@ export default function (pi: ExtensionAPI) {
 			turn.occupancy = occupancy ?? undefined;
 			turn.revision = nextTurnRevision++;
 			turn.receiptBatch.reset(turn.revision);
+			if (completionNeutral && noticeWorkSubject) startWorkSubjectPickup(turn, noticeWorkSubject);
 		}
 	});
 	pi.on("agent_settled", async (_event, ctx) => {
 		noteProgressEvent();
 		lastCtx = ctx;
+		nextRunWorkSubject = null;
 		// After Pi's own retries: a run whose last model call was refused for usage
 		// stands refused, and the idle heartbeat below already says so (04a1fe8f).
 		usageRefusal.settleRun();
@@ -4972,10 +5707,10 @@ export default function (pi: ExtensionAPI) {
 			attemptInteractionPersistenceConfirmation(confirmation, true)));
 		// The parent model may be locally finished while async children still own
 		// the user-visible job. Reconcile pi-subagents' documented current-session
-		// fleet before deciding whether this command attempt is terminal. The DTO
+		// fleet before deciding whether this attempt is terminal. The DTO
 		// exposes only a bounded aggregate here—no child ids, prompts, or paths.
 		const settlingTurn = turnAtSettle;
-		if (settlingTurn?.tracker.userKind && settlingTurn.tracker.userKind !== "harness") {
+		if (settlingTurn && (settlingTurn.completionNeutral || (settlingTurn.tracker.userKind && settlingTurn.tracker.userKind !== "harness"))) {
 			const reconciliation = await reconcileSubagentFleetOwnership(settlingTurn);
 			// Pi may accept a newer command while an extension settle handler awaits.
 			// The stale callback owns nothing in that newer segment.
@@ -4994,19 +5729,28 @@ export default function (pi: ExtensionAPI) {
 		// Settle telemetry FIRST so the idle/parked heartbeat and answer post carry
 		// this turn's report, not the previous one's.
 		const agentStats = settleTelemetry();
-		// A settled parent model run can still own automatic background work.
-		// Keep the pump authoritative Working signal alive until the final owned
-		// continuation settles; otherwise polls broadcast false and close the
-		// durable attempt while an async child is visibly still running.
-		// Presence follows outstanding background work (owner direction
-		// 2026-09-17 PM): with owned bg tasks still pending the agent is still
-		// working — the run settled but the job has not. The wake of the last
-		// task's completion re-runs this with an empty set and clears Working.
-		// This parks PRESENCE ONLY: the answer already posted above regardless
-		// (759f2818), so a long-running task can never hold speech hostage.
-		const keepWorking = !completionNeutral && pendingBackgroundTaskIds.size > 0;
+		// A settled parent model run can still own automatic background work
+		// (including background commands or async subagents started during notice,
+		// check-job, automation, terminal, or command turns — item 2145bd84).
+		// Keep the pump authoritative Working signal and active workSubject alive
+		// until the final owned continuation settles.
+		const keepWorking = pendingBackgroundTaskIds.size > 0;
+		if (keepWorking) {
+			if (settlingTurn?.workSubjectPickupSent && isNonCommandWorkSubject(settlingTurn.workSubject)) {
+				parkedWorkSubject = settlingTurn.workSubject;
+				parkedWorkSubjectAttemptId = settlingTurn.workSubjectAttemptId;
+				parkedWorkSubjectPickupReady = settlingTurn.workSubjectPickupReady;
+				parkedWorkGeneration = settlingTurn.workGeneration;
+			}
+		} else {
+			parkedWorkSubject = null;
+			parkedWorkSubjectAttemptId = undefined;
+			parkedWorkSubjectPickupReady = undefined;
+			parkedWorkGeneration = undefined;
+		}
 		if (pump && activityPolicy.reportPresence) {
 			pump.busy = keepWorking;
+			if (!keepWorking) setPumpWorkSubject(pump, null);
 			if (!interactionRun) void beatBusy(keepWorking, agentStats);
 			const trueIdle = !keepWorking && !pump.runtimeOccupancy.isBusy() && ctx.isIdle();
 			if (pump.idleBoundaryWake.consumeAtIdle(trueIdle)) signalWake(pump);
@@ -5021,14 +5765,14 @@ export default function (pi: ExtensionAPI) {
 			? { run: interactionRun, epoch: foregroundEpoch, scope: backgroundScopeKey(observationScope) } : null;
 		const terminalPost = (async () => {
 			const posted = await settleTurn(agentStats, true);
-			// No complete_turn post landed (aborted/empty turn, or the post
-			// failed) — close the exact activity honestly. Outstanding owned
-			// background work is the one exception: the attempt stays open so
-			// Working persists until the last completion wake settles.
+			// No complete_turn post landed (aborted/empty turn, notice/check-job
+			// source-less attempt, or failed post) — close the exact activity honestly.
+			// Outstanding owned background work is the one exception: the attempt stays
+			// open so Working persists until the last completion wake settles.
 			if (!posted && activityPolicy.reportCompletion && pendingBackgroundTaskIds.size === 0 && (settlingTurn?.canPost() ?? pump === activeAtSettle)) {
 				// A run that died on a terminal provider error posts its reason
 				// (item e99d158b); every other silent close is unchanged.
-				if (settlingTurn?.terminalError) {
+				if (settlingTurn?.terminalError && !completionNeutral && !segmentIsQuiet(settlingTurn)) {
 					await reportTerminalError(settlingTurn, agentStats);
 				} else {
 					if (settlingTurn) await completeTurnActivity(settlingTurn, "turn_end");
@@ -5048,7 +5792,10 @@ export default function (pi: ExtensionAPI) {
 		// Local telemetry above is safe; from here onward the notice run is over.
 		// Busy notices may wake only after final settlement proves both Pi and pump
 		// idle. The next custom run remains unbound from every owner generation.
-		if (completionNeutral) systemNoticeTurnPending = false;
+		if (completionNeutral) {
+			systemNoticeTurnPending = false;
+			pendingSystemNoticeWorkSubject = null;
+		}
 		systemNoticeRunActive = false;
 		if (pump && !pump.busy && ctx.isIdle()) {
 			try { deliverQueuedSystemNotices(pump, ctx); } catch (error) {
@@ -5068,9 +5815,23 @@ export default function (pi: ExtensionAPI) {
 		const t = turn;
 		if (!t) return undefined;
 		const prepared = Promise.all([prepareAssistantSpeech(t), prepareLocalActivity(t)]);
-		if (t.tracker.shouldMirrorPrompt && t.tracker.userText && t.requestKind === "typed") {
+		if (t.tracker.shouldMirrorPrompt && t.tracker.userText && t.requestKind === "typed" && getBond()?.sessionId) {
 			t.tracker.shouldMirrorPrompt = false;
-			await postToSession(t.tracker.userText, { turnKind: "local_prompt", localTurn: true, isCurrent: t.canPost });
+			let mirrorStatus: "skipped" | "rejected" | "malformed" | undefined;
+			let mirrorRefusal: PostSessionRefusal | undefined;
+			const mirrorStored = await postToSession(t.tracker.userText, {
+				turnKind: "local_prompt", localTurn: true, isCurrent: t.canPost,
+				callerSurfacesRefusal: true,
+				onReceipt: (s, r) => {
+					if (s !== "stored" && s !== "idempotently_stored") mirrorStatus = s;
+					if (r) mirrorRefusal = r;
+				},
+			});
+			if (!mirrorStored && mirrorRefusal) {
+				const notice = TrailDeliveryState.formatRefusal(mirrorRefusal, "local prompt", mirrorStatus ?? "refused");
+				if (safeHasUI(lastCtx)) notify(lastCtx, notice, "warning");
+				else console.error(notice);
+			}
 		}
 		await prepared;
 		// Keep the active command turn's response style in force at every LLM
@@ -5133,7 +5894,15 @@ export default function (pi: ExtensionAPI) {
 	// remirror (item 56b9a3b4). Typed /commands never take this path.
 	pi.on("before_agent_start", async (event, ctx) => {
 		noteProgressEvent();
-		const canonicalQueueItem = commandTurnBindings.peek(event.prompt)?.canonicalQueueItem;
+		const promptText = "prompt" in event && typeof event.prompt === "string" ? event.prompt : undefined;
+		const peekedCommand = promptText ? commandTurnBindings.peek(promptText) : undefined;
+		const canonicalQueueItem = peekedCommand?.canonicalQueueItem;
+		if (promptText) {
+			const peekedSubject = peekedCommand?.commandMessageId
+				? workSubjectForCommand(peekedCommand.commandMessageId)
+				: pendingWorkSubjects.peek(promptText) ?? null;
+			if (peekedSubject) nextRunWorkSubject = peekedSubject;
+		}
 		const active = pump;
 		// A queued owner turn may start after a newer projection arrived. Bind its
 		// immutable canonical prefix to the latest validated tail exactly once.
@@ -5237,7 +6006,10 @@ export default function (pi: ExtensionAPI) {
 		lastCtx = ctx;
 		const msg = event.message as { role?: string; customType?: string; details?: unknown } | undefined;
 		const customType = typeof msg?.customType === "string" ? msg.customType : null;
-		if (customType === SYSTEM_NOTICE_CUSTOM_TYPE) systemNoticeTurnPending = false;
+		if (customType === SYSTEM_NOTICE_CUSTOM_TYPE) {
+			systemNoticeTurnPending = false;
+			pendingSystemNoticeWorkSubject = null;
+		}
 		const text = extractText(event.message);
 		// A between-step delivery is nobody's request (da5cfae5): it is counted as
 		// delivered and nothing else happens. It binds no request, opens no segment
@@ -5259,13 +6031,28 @@ export default function (pi: ExtensionAPI) {
 		const segmentKind = isInput
 			? bindSegmentForMessage({ text, customType, details: msg?.details, isRealUserMessage, incomingCommand })
 			: null;
-		if (!turn && segmentKind === "automation") ensureTurn();
+		if (!turn && isInput) ensureTurn();
 		if (!turn) return;
 		if (isInput) {
 			const previousInteraction = isRealUserMessage ? turn.interaction : undefined;
 			if (customType === SYSTEM_NOTICE_CUSTOM_TYPE) {
 				turn.completionNeutral = true;
 				captureNoticeReply(turn, msg?.details);
+				const notices = (msg?.details as { notices?: unknown[] } | undefined)?.notices;
+				const noticeSubject = Array.isArray(notices) ? workSubjectForNotices(notices) : null;
+				rememberNoticeActivities(notices);
+				if (noticeSubject) {
+					const changed = !workSubjectEquals(pump?.workSubject, noticeSubject);
+					turn.workSubject = noticeSubject;
+					if (pump) {
+						setPumpWorkSubject(pump, noticeSubject);
+						if (!pump.busy || changed) {
+							pump.busy = true;
+							void beatBusy(true);
+						}
+					}
+					startWorkSubjectPickup(turn, noticeSubject);
+				}
 			}
 			const activityTransition = isRealUserMessage
 				? transitionToRealUserActivity({
@@ -5289,13 +6076,24 @@ export default function (pi: ExtensionAPI) {
 				const previousTurn = turn;
 				const previousPolicy = activityTransition?.previousPolicy ??
 					remoteRunActivityPolicy(previousTurn.completionNeutral);
-				if (previousPolicy.reportCompletion) {
-					// A provider-killed segment keeps its reason even when the close
-					// races the next user message (item e99d158b).
-					trackTerminalPost((previousTurn.terminalError
-						? reportTerminalError(previousTurn, null)
-						: completeTurnActivity(previousTurn, "turn_end")).then(() => undefined));
-				}
+				// The segment object carries on for the new input, so the closing work
+				// keeps a copy of itself, and its own steps: they go to its own work
+				// before that closes, never to the next one's (item 249a7090).
+				const closing: TurnState = { ...previousTurn };
+				previousTurn.trail = new TrailBuilder();
+				previousTurn.trailDelivery = new TrailDeliveryState();
+				previousTurn.posts = 0;
+				previousTurn.lastPostAt = 0;
+				trackTerminalPost((async () => {
+					if (previousPolicy.reportCompletion && closing.terminalError) {
+						// A provider-killed segment keeps its reason even when the close
+						// races the next user message (item e99d158b).
+						await reportTerminalError(closing, null);
+						return;
+					}
+					await flushTrailBeforeClose(closing);
+					if (previousPolicy.reportCompletion) await completeTurnActivity(closing, "turn_end");
+				})());
 			}
 			// Atomically leave notice neutrality before starting the real segment.
 			// Bind immutable command identity (or clear it for local input), then
@@ -5312,6 +6110,7 @@ export default function (pi: ExtensionAPI) {
 					}
 				}
 				systemNoticeTurnPending = false;
+				pendingSystemNoticeWorkSubject = null;
 				systemNoticeRunActive = activityTransition?.nextSystemNoticeRunActive ?? false;
 				turn.completionNeutral = activityTransition?.nextCompletionNeutral ?? false;
 				turn.revision = nextTurnRevision++;
@@ -5329,14 +6128,34 @@ export default function (pi: ExtensionAPI) {
 				turn.speechBinding = undefined;
 				turn.speechScopeCaptured = false;
 				turn.localActivityReady = undefined;
+				turn.workSubject = undefined;
+				turn.workSubjectPickupSent = false;
+				turn.workSubjectPickupReady = undefined;
+				turn.workSubjectAttemptId = undefined;
+				turn.workGeneration = undefined;
 				turn.tellPerson = undefined;
 				turn.requestKind = segmentKind ?? "untyped";
 				turn.tracker.userMessage(text, { customType });
 				// Only a prompt the owner typed here is mirrored as a local prompt.
 				if (turn.requestKind !== "typed") turn.tracker.shouldMirrorPrompt = false;
-				if (activityTransition?.beginBusyPresence && pump) {
-					pump.busy = true;
-					void beatBusy(true);
+				let nextSubject: WorkSubject | null = null;
+				if (incomingCommand?.turnId && incomingCommand.commandMessageId) {
+					nextSubject = workSubjectForCommand(incomingCommand.commandMessageId);
+				} else if (turn.requestKind === "automation" || turn.tracker.userKind === "automation") {
+					nextSubject = pendingWorkSubjects.take(text) ?? workSubjectFromWakeText("automation", text);
+				} else if (turn.tracker.userKind === "check_job") {
+					nextSubject = pendingWorkSubjects.take(text) ?? workSubjectFromWakeText("check_job", text);
+				} else if (turn.requestKind === "typed") {
+					nextSubject = terminalWorkSubject();
+				}
+				if (nextSubject) turn.workSubject = nextSubject;
+				if (pump) {
+					const subjectChanged = Boolean(nextSubject && !workSubjectEquals(pump.workSubject, nextSubject));
+					if (nextSubject) setPumpWorkSubject(pump, nextSubject);
+					if (activityTransition?.beginBusyPresence || subjectChanged) {
+						pump.busy = true;
+						void beatBusy(true);
+					}
 				}
 				// Busy never starts a room command on DevSpec; saying which one we
 				// started does (item 7b693c1b). Once per command segment.
@@ -5345,12 +6164,32 @@ export default function (pi: ExtensionAPI) {
 					const commandMessageId = incomingCommand.commandMessageId;
 					void reportCommandPickup(incomingCommand.turnId, commandMessageId,
 						() => turn === segment && segment.commandMessageId === commandMessageId);
+				} else if (nextSubject && isNonCommandWorkSubject(nextSubject) && pump) {
+					// Attached terminal turns keep exact prepareLocalActivity (local_activity_version: 1);
+					// notices, check jobs, automations, and sessionless terminal turns open a
+					// source-less working attempt via report_pickup({ connection_id, work_subject }).
+					if (nextSubject.kind !== "terminal" || !pump.bond.sessionId) {
+						startWorkSubjectPickup(turn, nextSubject);
+					}
 				}
 			} else {
 				if (harness && backgroundTaskNotificationId(text, msg?.details)) void pi_refreshBackgroundWork();
 				turn.tracker.userMessage(text, { customType });
 				if (!turn.requestKind && segmentKind) turn.requestKind = segmentKind;
-				if (harness) adoptParkedCommandIdentity(turn, turn.tracker.userKind);
+				if (harness) {
+					adoptParkedCommandIdentity(turn, turn.tracker.userKind);
+					if (customType !== SYSTEM_NOTICE_CUSTOM_TYPE && !turn.commandTurnId && !turn.interaction && parkedWorkSubject) {
+						turn.workSubject = parkedWorkSubject;
+						turn.workSubjectPickupSent = true;
+						turn.workSubjectAttemptId = parkedWorkSubjectAttemptId;
+						turn.workSubjectPickupReady = parkedWorkSubjectPickupReady;
+						turn.workGeneration = parkedWorkGeneration;
+						if (parkedWorkSubject.kind === "server_notice" || parkedWorkSubject.kind === "system_notice") {
+							turn.completionNeutral = true;
+						}
+						if (pump) setPumpWorkSubject(pump, parkedWorkSubject);
+					}
+				}
 			}
 			// Idle triggerTurn custom messages bypass before_agent_start in Pi. The
 			// awaited message_start event is the earliest common point before the
@@ -5363,23 +6202,18 @@ export default function (pi: ExtensionAPI) {
 		}
 		// A new assistant message = a new LLM round. If the previous close was
 		// a finished text-only answer, that bubble is done — split it off
-		// (complete_turn=false) so this round's thinking/tools open a new trail.
+		// (complete_turn=false) so this round's tools open a new segment.
 		else if (msg?.role === "assistant") {
 			if (!turn.speechManaged && isClosedAnswerBoundary(turn.tracker)) splitTurnAtBoundary("closed_answer", false);
-			turn.trail.beginAssistantMessage();
 		}
 	});
 
-	pi.on("message_update", (event, ctx) => {
+	pi.on("message_update", (_event, ctx) => {
 		noteProgressEvent();
 		lastCtx = ctx;
-		if (!turn) return;
-		const msg = event.message as { role?: string } | undefined;
-		if (msg?.role !== "assistant") return;
-		const { text, thinking } = extractAssistantParts(event.message);
-		turn.trail.setThinking(thinking);
-		turn.trail.setText(text);
-		turn.trailDelivery.markDirty();
+		// Streaming text is progress, nothing more: assistant speech and model
+		// thinking never enter Activity (decision 0c496777); speech is delivered
+		// from message_end.
 	});
 
 	pi.on("message_end", (event, ctx) => {
@@ -5404,11 +6238,7 @@ export default function (pi: ExtensionAPI) {
 		if (!turn) { debug("message_end: no turn"); return; }
 		if (msg?.role === "assistant") {
 			deliverAssistantSpeech(turn, event.message, (type, data) => pi.appendEntry(type, data));
-			// Feed the trail from the finalized message too: message_update
-			// streams live in the TUI, but headless modes (RPC/print/SDK) emit
-			// no deltas — this keeps the trail complete there (flushed at
-			// settle) without double-posting in the TUI (cumulative snapshots).
-			const { text, thinking, hasToolCalls, stopReason, errorMessage } = extractAssistantParts(event.message);
+			const { text, hasToolCalls, stopReason, errorMessage } = extractAssistantParts(event.message);
 			// Terminal provider failure (402 out-of-credit, auth, exhausted
 			// retries…): pi persists it exactly once (auto-retry omits the
 			// intermediate attempts) and it is never an answer, so capture the
@@ -5420,11 +6250,6 @@ export default function (pi: ExtensionAPI) {
 			// The last assistant message decides a notice run's reply (6aad2b46).
 			if (turn.noticeReply) turn.noticeReply.finalText = noticeReplyFinalText({ text, stopReason });
 			turn.receiptBatch.noteAssistantText(text, turn.revision);
-			turn.trail.setThinking(thinking);
-			turn.trail.setText(text);
-			// Round sealed: the next deltas open fresh entries (cc9e8c43).
-			turn.trail.beginAssistantMessage();
-			turn.trailDelivery.markDirty();
 			// Every user-facing text on a tool-carrying message is its own bubble
 			// (owner direction 2026-09-17 — terminal parity), not just the first.
 			const speechSplit = shouldSplitSpeech(turn.tracker, { text, hasToolCalls });
@@ -5480,7 +6305,7 @@ export default function (pi: ExtensionAPI) {
 		trackedTurn.receiptBatch.start(event.toolCallId, revision, potentialReceipt);
 		// Taking and ruling a check job, and replying to a notice, never enter a work
 		// trail (da5cfae5): steered into a person's command, they leave its trail its own.
-		if (trackedTurn.trail.toolStart(event.toolCallId, event.toolName, event.args)) trackedTurn.trailDelivery.markDirty();
+		trackedTurn.trail.toolStart(event.toolCallId, event.toolName, event.args);
 		if (event.toolName === "subagent_wait") refreshSubagentFleet(event.toolCallId, trackedTurn);
 		if (!potentialReceipt) return;
 
@@ -5511,7 +6336,6 @@ export default function (pi: ExtensionAPI) {
 		if (!turn) return;
 		if (keptOutOfWorkTrail(event.toolName)) return;
 		turn.trail.toolUpdate(event.toolCallId, event.partialResult);
-		turn.trailDelivery.markDirty();
 		// Reuse the host tool's existing progress cadence; the client deduplicates
 		// overlapping requests, so this creates no independent polling loop.
 		if (event.toolName === "subagent_wait") refreshSubagentFleet(event.toolCallId, turn);
@@ -5564,7 +6388,6 @@ export default function (pi: ExtensionAPI) {
 		}, turn.revision);
 		if (keptOutOfWorkTrail(event.toolName)) return;
 		turn.trail.toolEnd(event.toolCallId, event.toolName, !event.isError, event.result);
-		turn.trailDelivery.markDirty();
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -5609,8 +6432,14 @@ export default function (pi: ExtensionAPI) {
 		turn = null;
 		systemNoticeTurnPending = false;
 		systemNoticeRunActive = false;
+		pendingSystemNoticeWorkSubject = null;
+		nextRunWorkSubject = null;
+		parkedWorkSubject = null;
 		const active = pump;
 		if (!active) return;
+		active.workSubject = null;
+		active.workSubjectNeedsClear = false;
+		refreshActivityStatus(active);
 		if (active.interactionRetryTimer) clearTimeout(active.interactionRetryTimer);
 		active.interactionRetryTimer = undefined;
 		if (active.controlResultRetryTimer) clearTimeout(active.controlResultRetryTimer);
@@ -5632,6 +6461,11 @@ export default function (pi: ExtensionAPI) {
 			await Promise.allSettled([...pendingTerminalPosts]);
 		}
 		if (openTurn) await openTurn.trailPostFence.drain();
+		// Its last steps go before the attempt closes: one send, since Pi is exiting
+		// (item 249a7090). Anything DevSpec does not confirm is counted in the terminal.
+		if (openTurn) {
+			try { await flushTrailBeforeClose(openTurn, 1); } catch { /* best-effort */ }
+		}
 		// Close the activity attempt while the bond is still on the wire.
 		if (openTurn && remoteRunActivityPolicy(openTurn.completionNeutral).reportCompletion) {
 			try { await completeTurnActivity(openTurn, "process_exit"); } catch { /* best-effort */ }
@@ -5646,6 +6480,7 @@ export default function (pi: ExtensionAPI) {
 		dropRequestChain();
 		pump = null;
 		commandTurnBindings.clear();
+		pendingWorkSubjects.clear();
 		clearDealtRefs();
 		activeCommandStyles.clear();
 		pendingBackgroundTaskIds.clear();

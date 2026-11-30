@@ -1034,7 +1034,56 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// regenerated against DevSpecV2 origin/staging 177d4db0c (`02146935c`). The 11 knowledge
 		// write tools gain optional `home_check_ack` (string). No required inputs or projection
 		// families changed.
-		"78a56d87da0a1279ad6abb444e4450936418a4219060cfa3b6a8aefd3c7f9389",
+		// Rebaselined 2026-11-25 for items 5cf91a48, cd75ed97, and 154ef465 (v0.15.4 inventory
+		// discovery, curated profile lookups, duplicate pre-screening, and map connections):
+		// Verbs 105 -> 106 model / 12 pump / 1 never-model. Added `manage_inventory_connections`
+		// (full-read projection family, matching the five existing inventory verbs). `get_inventory`
+		// gains optional `profile_for_provider`, `profile_for_resource_type`, and `include_profiles`;
+		// `record_inventory_entry` gains optional `preview_ack` and `profile_fields`;
+		// `revise_inventory_entry` gains optional `profile_fields`. No required field changed.
+		// Rebaselined 2026-11-26 for item f546e9e0 (v0.15.5 live inventory connections):
+		// `manage_inventory_connections.action` enum adds `"record"` as the primary write verb
+		// (`["list", "record", "remove", "propose", "confirm"]`) and updates its description to
+		// record verified links directly as live editable facts while keeping legacy `propose`/
+		// `confirm` compatible. Verb count (106 model / 12 pump / 1 never-model) and projection
+		// families unchanged.
+		// Rebaselined 2026-11-27 for item 7adeef66 (v0.15.8 live data): regenerated against
+		// DevSpecV2 origin/staging eab441bf4, after pull request 1684 merged. Verbs 106 -> 107
+		// model / 12 pump / 1 never-model. Added `query_database` (required `sql`; optional
+		// `offset` and `database`), in the full-read family beside `get_database_schema`: the
+		// server already bounds its answer and names where to read on, so nothing is cut here.
+		// `get_database_schema`'s description now says it shows each database's Live data
+		// setting. No other tool, required input or projection family changed. Benchmark
+		// before/after: initial surface 88,504 -> 88,927 estimated tokens; every check passes.
+		// Rebaselined 2026-11-29 for item 959f01ed (v0.15.13 dependency lifecycle): regenerated
+		// against DevSpecV2 origin/staging 9161892ea, after pull requests 1724-1728 merged. Only
+		// `record_dependency_review`, `record_inventory_entry` and `revise_inventory_entry`
+		// changed: the review tool gains the structured runtime impact fields (`runtime_scope`,
+		// `affected_areas`, `potential_risks`, `post_deploy_checks`), carried and coupled-update
+		// fields, and the live post-deploy verdict fields; the inventory tools gain the held-back
+		// blocker fields (`blocker_kind`, `blocked_by_*`, `knock_on_label`, `rollback`). No required
+		// input moved, verb count (107 model / 12 pump / 1 never-model) and projection families
+		// unchanged. Benchmark before/after: initial surface 88,927 -> 91,272 estimated tokens;
+		// every check passes.
+		// Rebaselined 2026-11-29 for item fb0921b4 (v0.15.15 not-before date): regenerated against
+		// DevSpecV2 origin/staging 7b5ac6968, after pull request 1744 merged. Only the dependency
+		// condition on `record_dependency_review`, `record_inventory_entry` and
+		// `revise_inventory_entry` changed: `kind` gains `date_reached` (with its description),
+		// conditions gain an optional `date` (YYYY-MM-DD, a UTC calendar day after decided_on), and
+		// `blocker_kind`'s description says coordinated_rollout also covers waiting on the right
+		// timing. No required input moved, verb count (107 model / 12 pump / 1 never-model) and
+		// projection families unchanged. Benchmark before/after: initial surface 91,272 -> 91,586
+		// estimated tokens; every check passes.
+		// Rebaselined 2026-11-30 for DevSpec items 88687599 + 0ae423df: adds optional
+		// `wording_check_ack` (UUID) on requirement write tools and `size_check_ack` (UUID)
+		// on task write tools with aligned guidance. No verb inventory, required field,
+		// or projection family changed.
+		// Rebaselined 2026-11-30 for DevSpec items 4e9ae79d + cc9a718b: adds
+		// `get_dependency_lifecycle` (full read family, paginated per section) and updates
+		// `record_dependency_review` with per-check `post_deploy_check_items`, `check_results`,
+		// `human_instructions`, `could_not_check`/`waiting_on_human`/`superseded`/`removed_from_branch`,
+		// and `superseded_by_*` fields.
+		"7c517d2067058321742e9386064d73a84cc11a2a325f1b087d02a75d206595fe",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });
@@ -1082,7 +1131,7 @@ test("verb projections use explicit, loss-aware families", () => {
 	for (const verb of [
 		"get_task", "claim_work_item", "get_session_transcript", "preview_supersession",
 		"get_project_instruction_rules", "get_personal_instructions", "get_workflow_rules", "get_database_schema",
-		"get_goals", "get_project_goals", "create_session", "claim_automation_run",
+		"query_database", "get_goals", "get_project_goals", "create_session", "claim_automation_run",
 		"get_incidents", "get_incident", "report_incident", "manage_incident",
 		"search_requirements", "get_requirements", "get_requirement", "record_requirement",
 		"update_requirement", "supersede_requirement", "retract_requirement",
@@ -1720,7 +1769,7 @@ test("full exact decision, instruction, transcript, and schema reads are never c
 	const payload = { id: "exact", body: huge("LOSSLESS-EXACT-CONTENT", 9_000) };
 	for (const verb of [
 		"get_task", "get_session_transcript", "preview_supersession", "get_project_instruction_rules",
-		"get_personal_instructions", "get_workflow_rules", "get_database_schema", "manage_plan", "manage_poll",
+		"get_personal_instructions", "get_workflow_rules", "get_database_schema", "query_database", "manage_plan", "manage_poll",
 	]) {
 		const text = projectModelText({ toolName: verb, text: JSON.stringify(payload), details: payload });
 		assert.deepEqual(JSON.parse(text), payload, verb);

@@ -1,8 +1,8 @@
 /**
  * Structured work-trail events for Pi (item 2219b653).
  *
- * Pure capture + classify. The markdown renderer in trail.ts stays as the
- * fallback for hosts that only speak `work_trail` text. Pi posts BOTH.
+ * Pure capture + classify. Pi sends only these structured steps to Activity;
+ * it keeps and sends no text rendering of its work (decision 0c496777).
  */
 
 import { safeTrailId, safeTrailLabel } from "./trail-projection.ts";

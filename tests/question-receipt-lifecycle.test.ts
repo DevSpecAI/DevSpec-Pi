@@ -226,7 +226,10 @@ test("remote wiring suppresses only fallback trail and still exact-completes act
 	const answerEnd = remote.indexOf("async function settleTurn", answerStart);
 	const answer = remote.slice(answerStart, answerEnd);
 	assert.match(answer, /plan\.kind === "final"[^]*postToSession/);
-	assert.match(answer, /t\.trailDelivery\.dirty && !t\.trailDelivery\.blocked && activityTrail && !t\.receiptBatch\.suppressEmptyFallback\(t\.revision\)/);
+	// The closing Activity send is skipped only for a batch the question receipt owns.
+	assert.match(answer, /await flushTrailBeforeClose\(t\)/);
+	const flush = remote.slice(remote.indexOf("async function flushTrailBeforeClose("), remote.indexOf("/**\n * Explicitly close"));
+	assert.match(flush, /if \(t\.receiptBatch\?\.suppressEmptyFallback\(t\.revision\)\) return;/);
 	const startHandler = remote.slice(remote.indexOf('pi.on("tool_execution_start"'), remote.indexOf('pi.on("tool_execution_update"'));
 	assert.match(startHandler, /potentialReceipt[^]*receiptBatch\.start[^]*await trackedTurn\.trailPostFence\.drain\(\)[^]*turn === trackedTurn[^]*trackedTurn\.revision === revision[^]*ctx\.abort\(\)/);
 	const resetStart = remote.indexOf("function resetDirectedQuestionReceiptBatch");

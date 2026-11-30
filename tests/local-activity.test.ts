@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import { startLocalActivity } from "../extensions/core/local-activity.ts";
+import { extractPostSessionRefusal, TrailDeliveryState } from "../extensions/core/post-session-receipt.ts";
+import { SourceLessAttemptGate } from "../extensions/core/source-less-attempts.ts";
+import { unwrapMcpResult } from "../extensions/core/result.ts";
 
 const attemptId = "10000000-0000-4000-8000-000000000001";
 const previousId = "10000000-0000-4000-8000-000000000002";
@@ -25,10 +28,29 @@ test("one predecessor conflict retries the SAME execution only while current", a
 	assert.equal(calls[1].attempt_id, attemptId);
 	assert.equal(calls[1].previous_attempt_id, previousId);
 });
-test("repeated conflicts are bounded and never become a receipt", async () => {
+test("repeated conflicts are bounded, never become a receipt, and surface the final structured refusal (requirement 4e32d1a5)", async () => {
+	const secondPredecessor = "10000000-0000-4000-8000-000000000003";
 	let calls = 0;
-	assert.equal(await startLocalActivity({ ...base, request: async () => { calls++; return { ...receipt("predecessor_changed"), previous_attempt_id: previousId }; } }), null);
+	const refusals: Record<string, unknown>[] = [];
+	assert.equal(await startLocalActivity({
+		...base,
+		onRefusal: refusal => refusals.push(refusal),
+		request: async () => {
+			calls++;
+			return {
+				...receipt("predecessor_changed"),
+				previous_attempt_id: calls === 1 ? previousId : secondPredecessor,
+				detail: `attempt-${calls}`,
+			};
+		},
+	}), null);
 	assert.equal(calls, 2);
+	assert.equal(refusals.length, 1);
+	assert.deepEqual(refusals[0], {
+		...receipt("predecessor_changed"),
+		previous_attempt_id: secondPredecessor,
+		detail: "attempt-2",
+	});
 });
 test("a newer foreground prevents an old conflict retry and old receipt adoption", async () => {
 	for (const result of [receipt(), { ...receipt("predecessor_changed"), previous_attempt_id: previousId }]) {
@@ -81,4 +103,60 @@ test("unknown local pickup never triggers pickup-at-drain or unbound completion"
 	vm.runInContext(helper, ctx);
 	assert.equal(await ctx.completeTurnActivity({ canPost: () => true }, "turn_end"), false);
 	assert.equal(await ctx.completeTurnActivity({ localActivityReady: Promise.resolve(null), canPost: () => true }, "turn_end"), false);
+});
+
+const prepStart = source.indexOf("function prepareLocalActivity(");
+const prepEnd = source.indexOf("/** Consumed input is known at context", prepStart);
+const prepHelper = stripTypeScriptTypes(source.slice(prepStart, prepEnd), { mode: "transform" });
+test("prepareLocalActivity surfaces exhausted predecessor_changed refusal with full receipt fields (requirement 4e32d1a5)", async () => {
+	const secondPredecessor = "10000000-0000-4000-8000-000000000099";
+	const notices: Array<{ msg: string; level: string }> = [];
+	const turnObj: any = { requestKind: "typed", revision: 1, canPost: () => true };
+	const bond = {
+		connectionId: "connection",
+		sessionId: "room",
+		attachedAt: "2026-09-25T00:00:00Z",
+		speechAttachmentId: "attachment",
+		connectionCapability: "dvsc_secret_cap",
+	};
+	let attemptCalls = 0;
+	const ctx = vm.createContext({
+		pump: { bond, stop: false },
+		turn: turnObj,
+		lastCtx: { hasUI: true },
+		localActivityPredecessor: null,
+		TURN_LIFECYCLE_REQUEST_TIMEOUT_MS: 10_000,
+		sourceLessAttempts: new SourceLessAttemptGate(),
+		randomUUID: () => attemptId,
+		resolveToken: async () => ({ token: "dvs_secret_token" }),
+		startLocalActivity,
+		unwrapMcpResult,
+		extractPostSessionRefusal,
+		TrailDeliveryState,
+		safeHasUI: (c: any) => Boolean(c?.hasUI),
+		notify: (_c: any, msg: string, level: string) => { notices.push({ msg, level }); },
+		DevspecToolError: class extends Error {},
+		callDevspec: async (_token: string, _tool: string, args: Record<string, unknown>) => {
+			attemptCalls++;
+			const payload = {
+				...scope,
+				attempt_id: args.attempt_id,
+				status: "predecessor_changed",
+				previous_attempt_id: attemptCalls === 1 ? previousId : secondPredecessor,
+				already_started: false,
+			};
+			return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+		},
+		console,
+	});
+	vm.runInContext(prepHelper, ctx);
+	const admitted = await ctx.prepareLocalActivity(turnObj);
+	assert.equal(admitted, null);
+	assert.equal(attemptCalls, 2);
+	assert.equal(notices.length, 1);
+	assert.equal(notices[0]!.level, "warning");
+	assert.ok(notices[0]!.msg.includes("local pickup delivery refused"));
+	assert.ok(notices[0]!.msg.includes('"status":"predecessor_changed"'));
+	assert.ok(notices[0]!.msg.includes(secondPredecessor));
+	assert.ok(!notices[0]!.msg.includes("dvsc_secret_cap"), "credentials must never leak");
 });

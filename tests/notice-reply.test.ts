@@ -78,14 +78,41 @@ test("a receipt that does not prove this exact reply is reported as unconfirmed,
 test("a refusal reaches the terminal with DevSpec's own reason, including a connection with no room", async () => {
 	const words = `Nothing was posted. A reply can name only notices DevSpec delivered to this connection. ${IDS.notice}: DevSpec did not deliver this notice to this connection in this project.`;
 	const refused = await postNoticeReply({ capture: capture(), current: attached, call: scripted([{ refusal: refusal("notice_refused", words) }]).call });
-	assert.deepEqual(refused, { kind: "refused", reason: "notice_refused", detail: words });
-	assert.equal(noticeReplyTerminalMessage(refused, capture()), `DevSpec: The reply to the DevSpec notice was not posted to the room (notice_refused). ${words}`);
+	const expectedNoticeRefusal = { delivery: { status: "rejected", reason: "notice_refused", retryable: false }, error: words };
+	assert.deepEqual(refused, { kind: "refused", reason: "notice_refused", detail: words, refusal: expectedNoticeRefusal });
+	assert.equal(noticeReplyTerminalMessage(refused, capture()), `DevSpec: The reply to the DevSpec notice was not posted to the room (notice_refused). ${words} Details: ${JSON.stringify(expectedNoticeRefusal)}`);
 	const noRoom = "Your connection is not attached to a room, so there is nowhere to post this reply. Nothing was posted: tell the person at your terminal instead.";
 	const detached = await postNoticeReply({ capture: capture(), current: attached, call: scripted([{ refusal: refusal("not_attached", noRoom) }]).call });
 	assert.match(noticeReplyTerminalMessage(detached, capture())!, new RegExp(`\\(not_attached\\)\\. ${noRoom.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+	assert.ok(noticeReplyTerminalMessage(detached, capture())!.includes(`"retryable":false`));
+	// A refusal carrying only { delivery, error } (e.g. connection_ended) still preserves and surfaces the structured delivery receipt and retryable:false (requirement 4e32d1a5).
+	const endedWords = "This connection has ended; nothing was posted.";
+	const endedPayload = { delivery: { status: "rejected", reason: "connection_ended", retryable: false }, error: endedWords };
+	const ended = await postNoticeReply({
+		capture: capture(),
+		current: attached,
+		call: scripted([{ refusal: endedWords, raw: { ...envelope(endedPayload), isError: true } }]).call,
+	});
+	assert.deepEqual(ended, { kind: "refused", reason: "connection_ended", detail: endedWords, refusal: endedPayload });
+	assert.ok(noticeReplyTerminalMessage(ended, capture())!.includes(`"reason":"connection_ended","retryable":false`));
 	// A refusal before anything was read is plain text; it is still shown verbatim.
 	const plain = await postNoticeReply({ capture: capture({ noticeIds: [IDS.notice, OTHER] }), current: attached, call: scripted([{ refusal: "system_notice_ids requires connection_id." }]).call });
 	assert.equal(noticeReplyTerminalMessage(plain, capture({ noticeIds: [IDS.notice, OTHER] })), "DevSpec: The reply to 2 DevSpec notices was not posted to the room (refused). system_notice_ids requires connection_id.");
+	// Structured refusal carrying per-notice reasons (e.g. `refused: [{ notice_id, reason, why }]`) is preserved whole as data and surfaced in terminal output (requirement 4e32d1a5).
+	const structuredPayload = {
+		delivery: { status: "rejected", reason: "notice_refused", retryable: false },
+		error: words,
+		refused: [{ notice_id: IDS.notice, reason: "not_delivered", why: "DevSpec did not deliver this notice to this connection in this project." }],
+	};
+	const structuredRefusal = await postNoticeReply({
+		capture: capture(),
+		current: attached,
+		call: scripted([{ refusal: words, raw: { ...envelope(structuredPayload), isError: true } }]).call,
+	});
+	assert.deepEqual(structuredRefusal, { kind: "refused", reason: "notice_refused", detail: words, refusal: structuredPayload });
+	const structuredText = noticeReplyTerminalMessage(structuredRefusal, capture())!;
+	assert.ok(structuredText.includes(`"notice_id":"${IDS.notice}"`));
+	assert.ok(structuredText.includes(`"reason":"not_delivered"`));
 });
 
 test("a room change mid-post is sent once more, because DevSpec stores the same notices and text once", async () => {
@@ -94,7 +121,12 @@ test("a room change mid-post is sent once more, because DevSpec stores the same 
 	assert.equal(wire.sent.length, 2);
 	assert.deepEqual(wire.sent[0], wire.sent[1], "the identical reply, never a variant");
 	const twice = scripted([{ refusal: refusal("room_changed", "moved") }, { refusal: refusal("room_changed", "moved again") }]);
-	assert.deepEqual(await postNoticeReply({ capture: capture(), current: attached, call: twice.call }), { kind: "refused", reason: "room_changed", detail: "moved again" });
+	assert.deepEqual(await postNoticeReply({ capture: capture(), current: attached, call: twice.call }), {
+		kind: "refused",
+		reason: "room_changed",
+		detail: "moved again",
+		refusal: { delivery: { status: "rejected", reason: "room_changed", retryable: false }, error: "moved again" },
+	});
 });
 
 test("no final text, no room or a different connection posts nothing; only a broken promise is said", async () => {

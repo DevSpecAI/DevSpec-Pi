@@ -11,6 +11,16 @@ test("only explicit unresolved identities restore; prior running becomes unknown
 	assert.deepEqual(restoreBackgroundWork([], scope), [], "no guessing from raw launch text or provider inventory");
 });
 
+test("unattached jobs restore only in the same terminal bond, never as room work", () => {
+	const terminal = { ...scope, sessionId: null, attachmentId: null };
+	const data = backgroundWorkEntry(terminal, { id: "job", startTime: 1, state: "running" });
+	const entries = [{ type: "custom", customType: BACKGROUND_WORK_ENTRY, data }];
+	assert.deepEqual(restoreBackgroundWork(entries, terminal), [{ id: "job", startTime: 1, state: "unknown" }]);
+	assert.deepEqual(restoreBackgroundWork(entries, scope), []);
+	assert.deepEqual(restoreBackgroundWork(entries, { ...terminal, connectionId: "replacement" }), []);
+	assert.deepEqual(restoreBackgroundWork([row("room-job", "running")], terminal), []);
+});
+
 test("native session, connection, room and attachment all fence restoration", () => {
 	for (const field of Object.keys(scope) as (keyof BackgroundWorkScope)[]) {
 		const other = { ...scope, [field]: "other" };

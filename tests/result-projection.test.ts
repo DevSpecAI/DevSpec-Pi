@@ -1078,7 +1078,12 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// `wording_check_ack` (UUID) on requirement write tools and `size_check_ack` (UUID)
 		// on task write tools with aligned guidance. No verb inventory, required field,
 		// or projection family changed.
-		"5defaf79c5173f0e6fc03ac3dc25d5966a2c6703b5724125cc29de38b9851fba",
+		// Rebaselined 2026-11-30 for DevSpec items 4e9ae79d + cc9a718b: adds
+		// `get_dependency_lifecycle` (full read family, paginated per section) and updates
+		// `record_dependency_review` with per-check `post_deploy_check_items`, `check_results`,
+		// `human_instructions`, `could_not_check`/`waiting_on_human`/`superseded`/`removed_from_branch`,
+		// and `superseded_by_*` fields.
+		"7c517d2067058321742e9386064d73a84cc11a2a325f1b087d02a75d206595fe",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });

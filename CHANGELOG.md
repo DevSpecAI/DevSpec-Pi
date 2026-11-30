@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.19 - 2026-11-30
+
+- **Final-check fix loops now stop cleanly instead of grinding forever.** Pi's workflow instructions now align with DevSpec's five-finding-round fix budget, early evidence-backed escalation (`escalate_hold`), stopping fix pushes once a hold pauses for your decision, and human reaffirmation (`reaffirm`) in Review.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.18 - 2026-11-29
 
 - **Requirement tool guidance matches project-wide Maintainer stewardship.** Pi's built-in tool catalog now reflects that any Maintainer (or the Project Lead) can directly refine, update, or supersede an active project requirement while notifying its creator, whereas retracting another Maintainer's requirement still waits on its creator or the Project Lead.

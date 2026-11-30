@@ -63,8 +63,10 @@ test("instructions carry the load-bearing rules", () => {
 	// instruction, and never restates them, because a restatement goes stale silently the
 	// next time the server changes (04a1fe8f; the 20 Nov staleness finding on Pi as the
 	// control that proves pointing works).
-	assert.match(text, /the result's instruction says which applies: when it says fixing the work clears the hold, fix it on its branch, push, and call record_implementation again/);
-	assert.match(text, /How work that reverses a decision, convention or requirement may be kept is the served contract's reversal_rule/);
+	assert.match(text, /the result's instruction says which applies: when it says fixing the work clears the hold within the five-finding-round budget, fix it on its branch, push, and call record_implementation again/);
+	assert.match(text, /escalate early with concrete evidence \(manage_protected_intent action:"escalate_hold"\)/);
+	assert.match(text, /once a hold is paused \(at the five-round limit or after early escalation\), stop pushing fix commits/);
+	assert.match(text, /How work that reverses a decision, convention or requirement may be kept — and how paused final-check holds are settled — is the served contract's reversal_rule and core\.waiting-work-stays-on-its-branch/);
 	assert.doesNotMatch(text, /needs no OK|bare go-ahead on it is refused/);
 	// Pending its checks (a67dfd95) is not a wait for an OK: the result's own instruction and the served rule are pointed at, never restated.
 	assert.match(text, /checks_pending \("Waiting for its checks"\) needs nobody's OK: follow its instruction \(the served contract's core\.pending-checks-hold-the-merge rule\)/);

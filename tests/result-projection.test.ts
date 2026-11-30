@@ -1074,7 +1074,12 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// timing. No required input moved, verb count (107 model / 12 pump / 1 never-model) and
 		// projection families unchanged. Benchmark before/after: initial surface 91,272 -> 91,586
 		// estimated tokens; every check passes.
-		"c2b6f9b42b15f12dd2edf48433aa626229372eb27599a2a6dd83e9815bc993c8",
+		// Rebaselined 2026-11-30 for DevSpec item 88687599: adds optional
+		// `wording_check_ack` (UUID) and aligned strong-requirement wording
+		// guidance to record_requirement, supersede_requirement, and
+		// update_requirement. No verb inventory, required field, or projection
+		// family changed.
+		"45052d7e5d153f9ffe2181f6e48b02539db427dd201618d54917efe4a1cbb40c",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });

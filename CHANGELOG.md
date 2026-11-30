@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.20 - 2026-11-30
+
+- **Stronger requirement wording guidance and write-time wording soft nudge.** Pi's workflow instructions and built-in MCP tool catalog now teach agents to write requirements as durable, well-scoped, checkable principles held to a project-wide commitment bar, and expose `wording_check_ack` for DevSpec's write-time `wording_suggestion` soft nudge on `record_requirement`, `supersede_requirement`, and `update_requirement`.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.19 - 2026-11-30
 
 - **Final-check fix loops now stop cleanly instead of grinding forever.** Pi's workflow instructions now align with DevSpec's five-finding-round fix budget, early evidence-backed escalation (`escalate_hold`), stopping fix pushes once a hold pauses for your decision, and human reaffirmation (`reaffirm`) in Review.

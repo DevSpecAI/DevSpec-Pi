@@ -2,14 +2,14 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: 226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3
- * Description fingerprint: b26139128f91744d3dfb744b8deb88a8c618eda72dca6a067c1934858e7f2510
- * Regenerated: 2026-11-29T23:50:58.720Z
+ * Schema fingerprint: 081c1930356d9c20da2852b8d82d5906c1aa578346d22f0de84fb4be3cc14fdb
+ * Description fingerprint: 548a64983bb90859ba4990fa6a953242db1acc4fa599a33d4b07b30daecdbb76
+ * Regenerated: 2026-11-30T08:11:55.776Z
  */
-export const MCP_CATALOG_FINGERPRINT = "226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3";
-export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "b26139128f91744d3dfb744b8deb88a8c618eda72dca6a067c1934858e7f2510";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-29T23:50:58.720Z";
-export const TOOL_CATALOG_VERSION = "41460bbbc6b8dcf13e792bbd772fb15b8a9b33ad387a1ab6771c735d668eda80";
+export const MCP_CATALOG_FINGERPRINT = "081c1930356d9c20da2852b8d82d5906c1aa578346d22f0de84fb4be3cc14fdb";
+export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "548a64983bb90859ba4990fa6a953242db1acc4fa599a33d4b07b30daecdbb76";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-30T08:11:55.776Z";
+export const TOOL_CATALOG_VERSION = "8d67cb94de7eac2a1dd8b039be59e0b4d847972ddfc60d54717f8bfe68d55213";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "add_commit_reference",
@@ -362,8 +362,8 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "manage_protected_intent",
 		"name": "manage protected intent",
-		"description": "Answer for the person asking you on work that would undo someone's decision, and act on experiments and adoption: the same answers they could give in Review or on the record. Work that would undo someone else's protected decision waits for an OK: it can be claimed and built on its own branch, but it doesn't merge into the tracking branch or reach done until it has one. Answers on a question (issue_id, from get_review_queue, the record, or a waiting item's waiting_for_ok): go_ahead; decline, with a reason (the work stays on its branch); not_a_reversal (\"this doesn't undo my decision\", which counts as go ahead); and, when waiting work reached the tracking branch anyway, keep (the same as an OK) or undo (a follow-up puts the decision back). Only a Maintainer reopens a settled question. Experiments: make_experiment, ask_to_land, then go_ahead or decline with the experiment's id (no issue_id). Also adopt (make an agent-recorded task, decision or convention their decision). Who may give which answer is DevSpec's rule (devspec://product/implementation-contract, reversal_rule); a refusal names who can. You act only for the person asking you, on their own instruction: DevSpec takes who that is from the command it delivered to you, or the prompt your owner typed at your terminal, never from a message you cite. When their request is clear and they evidently know what it does, act straight away without asking them to confirm it; ask only when it is unclear (manage_directed_question for one person, manage_poll when several must agree), and if they seem unaware of a significant consequence, say so once, up front. Never record someone else's agreement: request_confirmation (issue_id or an experiment's id, and answer; confirmer_user_id defaults to the person the question waits on) asks them to confirm it themselves in Review, and records nothing until they do. confirm_request or decline_request (request_id; a no needs a reason) decides a request waiting on the person asking you. When DevSpec can't tell who asked you, an answer or adoption choice is saved as a request for your owner to confirm (outcome awaiting_confirmation), never done for them. Read the question first (get_review_queue with its key): results show the actual record texts, labelled Protected record and Reversing record. Each result says what happened (summary) and what the person can do next (next); a refused or stale result changed nothing.",
-		"intent": "ok go ahead decline not a reversal waiting for ok undo keep landed anyway reopen experiment ask to land adopt agent initiated decision protected intent request to confirm agreement confirm decline waiting on you"
+		"description": "Answer for the person asking you on work that would undo someone's decision, escalate a final-check hold early with concrete evidence, and act on experiments and adoption: the same answers they could give in Review or on the record. Work that would undo someone else's protected decision waits for an OK: it can be claimed and built on its own branch, but it doesn't merge into the tracking branch or reach done until it has one. Answers on a question (issue_id, from get_review_queue, the record, or a waiting item's waiting_for_ok): go_ahead (never accepted as a silent one-off waiver on a paused requirement clash); decline, with a reason (the work stays on its branch); not_a_reversal (\"this doesn't undo my decision\", which counts as go ahead); reaffirm (on a paused final-check clash, records the person's decision and optional note on the Review timeline and returns the hold to fix-and-recheck with a fresh five-round budget); and, when waiting work reached the tracking branch anyway, keep (the same as an OK) or undo (a follow-up puts the decision back). Only a Maintainer reopens a settled question. Early agent escalation on an open final-check hold: escalate_hold (issue_id, idempotency_key, plus concrete structured evidence clash_summary and disproportionate_reason, with optional evidence_files and proposed_clarification) records the evidence on the Review timeline and enters the persisted paused state so the agent stops pushing fixes and waits for a person. Experiments: make_experiment, ask_to_land, then go_ahead or decline with the experiment's id (no issue_id). Also adopt (make an agent-recorded task, decision or convention their decision). Who may give which answer is DevSpec's rule (devspec://product/implementation-contract, reversal_rule); a refusal names who can. You act only for the person asking you, on their own instruction: DevSpec takes who that is from the command it delivered to you, or the prompt your owner typed at your terminal, never from a message you cite. When their request is clear and they evidently know what it does, act straight away without asking them to confirm it; ask only when it is unclear (manage_directed_question for one person, manage_poll when several must agree), and if they seem unaware of a significant consequence, say so once, up front. Never record someone else's agreement: request_confirmation (issue_id or an experiment's id, and answer; confirmer_user_id defaults to the person the question waits on) asks them to confirm it themselves in Review, and records nothing until they do. confirm_request or decline_request (request_id; a no needs a reason) decides a request waiting on the person asking you. When DevSpec can't tell who asked you, an answer or adoption choice is saved as a request for your owner to confirm (outcome awaiting_confirmation), never done for them. Read the question first (get_review_queue with its key): results show the actual record texts, labelled Protected record and Reversing record. Each result says what happened (summary) and what the person can do next (next); a refused or stale result changed nothing.",
+		"intent": "ok go ahead decline not a reversal reaffirm escalate_hold paused final check waiting for ok undo keep landed anyway reopen experiment ask to land adopt agent initiated decision protected intent request to confirm agreement confirm decline waiting on you"
 	},
 	{
 		"id": "preview_supersession",
@@ -434,7 +434,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "record_requirement",
 		"name": "record requirement",
-		"description": "Record a project requirement: a standing obligation whose violation blocks work once its checks clear. The bar is very high: a requirement is rare, a commitment that everything from now on is held to. Never save or propose an unasked-for requirement silently in the store — instead, speak up and suggest one in conversation when you spot a candidate (when the person points out a recurring mistake that keeps creeping back in across tasks or states a non-negotiable project-wide 'always' or 'never' obligation meant to hold from now on, and it is a checkable property of what future work actually delivers — its code changes, or its written deliverables on work with no code — rather than a one-off task detail, a revisitable design decision memory, or an agent workflow rule): when you spot a candidate requirement, ask the person in conversation first, explaining plainly what a requirement is, how it differs from a memory (a memory records a decision and its reason, which later work can revisit; a requirement is an obligation every later piece of work must meet, checked against what that work actually delivers: its code changes, or the written deliverables of work with no code), and that breaking a requirement blocks work. When a Maintainer or Project Lead explicitly asks for one or says yes in conversation, record it in one step (core.ask-before-recording-requirements in devspec://product/implementation-contract). Keep each requirement atomic around one cohesive obligation: put a trigger-oriented summary (when the requirement applies) in summary, full readable behaviour, scope and exception detail in body, supporting reference or specification links in companion_links, and code-level implementation guidance (file paths, symbols, database columns, code snippets) in ai_instructions. Writes that put code/paths/CSS in body or bundle unrelated subjects are rejected at write time. A Contributor's or Reviewed Contributor's requirement is saved as a non-binding proposal (outcome queued_for_review) until a Maintainer or Project Lead accepts it; a Maintainer's or Project Lead's explicit creation commits (outcome committed) and carries checks_pending until its own conflict check clears. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Record a project requirement: a standing obligation whose violation blocks work once its checks clear. The bar is very high: a requirement is rare, a commitment that everything from now on is held to. Never save or propose an unasked-for requirement silently in the store — instead, speak up and suggest one in conversation when you spot a candidate (when the person points out a recurring mistake that keeps creeping back in across tasks or states a non-negotiable project-wide 'always' or 'never' obligation meant to hold from now on, and it is a checkable property of what future work actually delivers — its code changes, or its written deliverables on work with no code — rather than a one-off task detail, a revisitable design decision memory, or an agent workflow rule): when you spot a candidate requirement, ask the person in conversation first, explaining plainly what a requirement is, how it differs from a memory (a memory records a decision and its reason, which later work can revisit; a requirement is an obligation every later piece of work must meet, checked against what that work actually delivers: its code changes, or the written deliverables of work with no code), and that breaking a requirement blocks work. When a Maintainer or Project Lead explicitly asks for one or says yes in conversation, record it in one step (core.ask-before-recording-requirements in devspec://product/implementation-contract). Write strong requirements up front: state a durable, checkable principle or outcome (never brittle case-by-case micro-rules), define clear scope and boundaries (for example, product UI versus background jobs or plugins, and legitimate carve-outs) so checkers do not overreach, and hold every draft to a true project-wide merge-blocking commitment bar rather than one person's preference. Keep each requirement atomic around one cohesive obligation: put a trigger-oriented summary (when the requirement applies) in summary, full readable behaviour, scope and exception detail in body, supporting reference or specification links in companion_links, and code-level implementation guidance (file paths, symbols, database columns, code snippets) in ai_instructions. Writes that put code/paths/CSS in body or bundle unrelated subjects are rejected at write time. A Contributor's or Reviewed Contributor's requirement is saved as a non-binding proposal (outcome queued_for_review) until a Maintainer or Project Lead accepts it; a Maintainer's or Project Lead's explicit creation commits (outcome committed) and carries checks_pending until its own conflict check clears. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"intent": "record create save new project requirement obligation invariant must comply"
 	},
 	{
@@ -572,7 +572,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "supersede_requirement",
 		"name": "supersede requirement",
-		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Keep the replacement stated as a durable, checkable principle with explicit scope and boundaries rather than brittle case-by-case rules, held to a true project-wide merge-blocking commitment bar. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"intent": "replace supersede requirement new version changed obligation scope exceptions"
 	},
 	{
@@ -620,7 +620,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "update_requirement",
 		"name": "update requirement",
-		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Keep wording stated as a durable, checkable principle with explicit scope and boundaries rather than brittle case-by-case rules, held to a true project-wide merge-blocking commitment bar. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"intent": "update edit refine wording summary tags ai_instructions existing requirement"
 	},
 	{
@@ -10932,8 +10932,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "manage_protected_intent",
 		"label": "DevSpec: Manage Protected Intent",
-		"description": "Answer for the person asking you on work that would undo someone's decision, and act on experiments and adoption: the same answers they could give in Review or on the record. Work that would undo someone else's protected decision waits for an OK: it can be claimed and built on its own branch, but it doesn't merge into the tracking branch or reach done until it has one. Answers on a question (issue_id, from get_review_queue, the record, or a waiting item's waiting_for_ok): go_ahead; decline, with a reason (the work stays on its branch); not_a_reversal (\"this doesn't undo my decision\", which counts as go ahead); and, when waiting work reached the tracking branch anyway, keep (the same as an OK) or undo (a follow-up puts the decision back). Only a Maintainer reopens a settled question. Experiments: make_experiment, ask_to_land, then go_ahead or decline with the experiment's id (no issue_id). Also adopt (make an agent-recorded task, decision or convention their decision). Who may give which answer is DevSpec's rule (devspec://product/implementation-contract, reversal_rule); a refusal names who can. You act only for the person asking you, on their own instruction: DevSpec takes who that is from the command it delivered to you, or the prompt your owner typed at your terminal, never from a message you cite. When their request is clear and they evidently know what it does, act straight away without asking them to confirm it; ask only when it is unclear (manage_directed_question for one person, manage_poll when several must agree), and if they seem unaware of a significant consequence, say so once, up front. Never record someone else's agreement: request_confirmation (issue_id or an experiment's id, and answer; confirmer_user_id defaults to the person the question waits on) asks them to confirm it themselves in Review, and records nothing until they do. confirm_request or decline_request (request_id; a no needs a reason) decides a request waiting on the person asking you. When DevSpec can't tell who asked you, an answer or adoption choice is saved as a request for your owner to confirm (outcome awaiting_confirmation), never done for them. Read the question first (get_review_queue with its key): results show the actual record texts, labelled Protected record and Reversing record. Each result says what happened (summary) and what the person can do next (next); a refused or stale result changed nothing.",
-		"searchIntent": "ok go ahead decline not a reversal waiting for ok undo keep landed anyway reopen experiment ask to land adopt agent initiated decision protected intent request to confirm agreement confirm decline waiting on you",
+		"description": "Answer for the person asking you on work that would undo someone's decision, escalate a final-check hold early with concrete evidence, and act on experiments and adoption: the same answers they could give in Review or on the record. Work that would undo someone else's protected decision waits for an OK: it can be claimed and built on its own branch, but it doesn't merge into the tracking branch or reach done until it has one. Answers on a question (issue_id, from get_review_queue, the record, or a waiting item's waiting_for_ok): go_ahead (never accepted as a silent one-off waiver on a paused requirement clash); decline, with a reason (the work stays on its branch); not_a_reversal (\"this doesn't undo my decision\", which counts as go ahead); reaffirm (on a paused final-check clash, records the person's decision and optional note on the Review timeline and returns the hold to fix-and-recheck with a fresh five-round budget); and, when waiting work reached the tracking branch anyway, keep (the same as an OK) or undo (a follow-up puts the decision back). Only a Maintainer reopens a settled question. Early agent escalation on an open final-check hold: escalate_hold (issue_id, idempotency_key, plus concrete structured evidence clash_summary and disproportionate_reason, with optional evidence_files and proposed_clarification) records the evidence on the Review timeline and enters the persisted paused state so the agent stops pushing fixes and waits for a person. Experiments: make_experiment, ask_to_land, then go_ahead or decline with the experiment's id (no issue_id). Also adopt (make an agent-recorded task, decision or convention their decision). Who may give which answer is DevSpec's rule (devspec://product/implementation-contract, reversal_rule); a refusal names who can. You act only for the person asking you, on their own instruction: DevSpec takes who that is from the command it delivered to you, or the prompt your owner typed at your terminal, never from a message you cite. When their request is clear and they evidently know what it does, act straight away without asking them to confirm it; ask only when it is unclear (manage_directed_question for one person, manage_poll when several must agree), and if they seem unaware of a significant consequence, say so once, up front. Never record someone else's agreement: request_confirmation (issue_id or an experiment's id, and answer; confirmer_user_id defaults to the person the question waits on) asks them to confirm it themselves in Review, and records nothing until they do. confirm_request or decline_request (request_id; a no needs a reason) decides a request waiting on the person asking you. When DevSpec can't tell who asked you, an answer or adoption choice is saved as a request for your owner to confirm (outcome awaiting_confirmation), never done for them. Read the question first (get_review_queue with its key): results show the actual record texts, labelled Protected record and Reversing record. Each result says what happened (summary) and what the person can do next (next); a refused or stale result changed nothing.",
+		"searchIntent": "ok go ahead decline not a reversal reaffirm escalate_hold paused final check waiting for ok undo keep landed anyway reopen experiment ask to land adopt agent initiated decision protected intent request to confirm agreement confirm decline waiting on you",
 		"modelInputSchema": {
 			"type": "object",
 			"properties": {
@@ -10947,13 +10947,15 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"keep",
 						"undo",
 						"reopen",
+						"reaffirm",
+						"escalate_hold",
 						"make_experiment",
 						"ask_to_land",
 						"request_confirmation",
 						"confirm_request",
 						"decline_request"
 					],
-					"description": "adopt: make active agent-initiated intent your decision. go_ahead: give the OK, on a question (issue_id) for work that would undo a decision, or on an experiment (id) to let it land. decline: say no, with a required reason; the work stays on its own branch. not_a_reversal: \"this doesn't undo my decision\"; counts as go ahead. keep / undo: after waiting work reached the tracking branch without its OK, keep it (the same as an OK) or undo it, which marks the question Being put back and triggers any bound undo automation (or returns undo_brief to revert it directly, without creating a Task). reopen: a Maintainer reopens a settled question. make_experiment: try an item on its own branch first (your own item, or any item if you are a Maintainer). ask_to_land: ask for an experiment to land, which is when whoever can give the OK is asked. request_confirmation: when you judge from the conversation that someone OTHER than the person asking you agrees (with issue_id, or an experiment's id, and answer), ask them to confirm it themselves; it records nothing until they do, and waits for them in Review with no agent needed. confirm_request / decline_request (request_id): the person a request to confirm waits on confirms it, or says no with a reason."
+					"description": "adopt: make active agent-initiated intent your decision. go_ahead: give the OK, on a question (issue_id) for work that would undo a decision, or on an experiment (id) to let it land. decline: say no, with a required reason; the work stays on its own branch. not_a_reversal: \"this doesn't undo my decision\"; counts as go ahead. keep / undo: after waiting work reached the tracking branch without its OK, keep it (the same as an OK) or undo it, which marks the question Being put back and triggers any bound undo automation (or returns undo_brief to revert it directly, without creating a Task). reopen: a Maintainer reopens a settled question. reaffirm: on a paused final-check clash (issue_id), uphold the rule with an optional note, return the hold to fix-and-recheck with a fresh 5-round budget, and wake the original agent or hand the work on cleanly with full history. escalate_hold: implementing-agent work action on an active final-check hold (issue_id) that pauses the loop early for human Review; requires concrete clash_summary and disproportionate_reason evidence (never vague reluctance). make_experiment: try an item on its own branch first (your own item, or any item if you are a Maintainer). ask_to_land: ask for an experiment to land, which is when whoever can give the OK is asked. request_confirmation: when you judge from the conversation that someone OTHER than the person asking you agrees (with issue_id, or an experiment's id, and answer), ask them to confirm it themselves; it records nothing until they do, and waits for them in Review with no agent needed. confirm_request / decline_request (request_id): the person a request to confirm waits on confirms it, or says no with a reason."
 				},
 				"record_type": {
 					"type": "string",
@@ -11034,7 +11036,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"decline",
 						"not_a_reversal",
 						"keep",
-						"undo"
+						"undo",
+						"reaffirm"
 					],
 					"description": "Required for request_confirmation: the answer you propose they confirm (go_ahead, decline with a reason, not_a_reversal, keep or undo; go_ahead or decline on an experiment)."
 				},
@@ -11049,6 +11052,29 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 					"description": "Required for confirm_request and decline_request: the request to confirm, from Review or the result that saved it."
+				},
+				"clash_summary": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Required for escalate_hold: concrete description (at least 20 characters) of the actual clash between this implementation and the rule as written."
+				},
+				"disproportionate_reason": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Required for escalate_hold: concrete explanation (at least 20 characters) of why literal enforcement is disproportionate to this change or why the rule needs clarifying."
+				},
+				"evidence_files": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Optional for escalate_hold: file paths, symbols, or commit SHAs showing the concrete clash and trade-off."
+				},
+				"proposed_clarification": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Optional for escalate_hold: suggested rule clarification or principle refinement for a person to consider in Review."
 				},
 				"connection_id": {
 					"type": "string",
@@ -11092,13 +11118,15 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"keep",
 						"undo",
 						"reopen",
+						"reaffirm",
+						"escalate_hold",
 						"make_experiment",
 						"ask_to_land",
 						"request_confirmation",
 						"confirm_request",
 						"decline_request"
 					],
-					"description": "adopt: make active agent-initiated intent your decision. go_ahead: give the OK, on a question (issue_id) for work that would undo a decision, or on an experiment (id) to let it land. decline: say no, with a required reason; the work stays on its own branch. not_a_reversal: \"this doesn't undo my decision\"; counts as go ahead. keep / undo: after waiting work reached the tracking branch without its OK, keep it (the same as an OK) or undo it, which marks the question Being put back and triggers any bound undo automation (or returns undo_brief to revert it directly, without creating a Task). reopen: a Maintainer reopens a settled question. make_experiment: try an item on its own branch first (your own item, or any item if you are a Maintainer). ask_to_land: ask for an experiment to land, which is when whoever can give the OK is asked. request_confirmation: when you judge from the conversation that someone OTHER than the person asking you agrees (with issue_id, or an experiment's id, and answer), ask them to confirm it themselves; it records nothing until they do, and waits for them in Review with no agent needed. confirm_request / decline_request (request_id): the person a request to confirm waits on confirms it, or says no with a reason."
+					"description": "adopt: make active agent-initiated intent your decision. go_ahead: give the OK, on a question (issue_id) for work that would undo a decision, or on an experiment (id) to let it land. decline: say no, with a required reason; the work stays on its own branch. not_a_reversal: \"this doesn't undo my decision\"; counts as go ahead. keep / undo: after waiting work reached the tracking branch without its OK, keep it (the same as an OK) or undo it, which marks the question Being put back and triggers any bound undo automation (or returns undo_brief to revert it directly, without creating a Task). reopen: a Maintainer reopens a settled question. reaffirm: on a paused final-check clash (issue_id), uphold the rule with an optional note, return the hold to fix-and-recheck with a fresh 5-round budget, and wake the original agent or hand the work on cleanly with full history. escalate_hold: implementing-agent work action on an active final-check hold (issue_id) that pauses the loop early for human Review; requires concrete clash_summary and disproportionate_reason evidence (never vague reluctance). make_experiment: try an item on its own branch first (your own item, or any item if you are a Maintainer). ask_to_land: ask for an experiment to land, which is when whoever can give the OK is asked. request_confirmation: when you judge from the conversation that someone OTHER than the person asking you agrees (with issue_id, or an experiment's id, and answer), ask them to confirm it themselves; it records nothing until they do, and waits for them in Review with no agent needed. confirm_request / decline_request (request_id): the person a request to confirm waits on confirms it, or says no with a reason."
 				},
 				"record_type": {
 					"type": "string",
@@ -11179,7 +11207,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"decline",
 						"not_a_reversal",
 						"keep",
-						"undo"
+						"undo",
+						"reaffirm"
 					],
 					"description": "Required for request_confirmation: the answer you propose they confirm (go_ahead, decline with a reason, not_a_reversal, keep or undo; go_ahead or decline on an experiment)."
 				},
@@ -11194,6 +11223,29 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 					"description": "Required for confirm_request and decline_request: the request to confirm, from Review or the result that saved it."
+				},
+				"clash_summary": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Required for escalate_hold: concrete description (at least 20 characters) of the actual clash between this implementation and the rule as written."
+				},
+				"disproportionate_reason": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Required for escalate_hold: concrete explanation (at least 20 characters) of why literal enforcement is disproportionate to this change or why the rule needs clarifying."
+				},
+				"evidence_files": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Optional for escalate_hold: file paths, symbols, or commit SHAs showing the concrete clash and trade-off."
+				},
+				"proposed_clarification": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Optional for escalate_hold: suggested rule clarification or principle refinement for a person to consider in Review."
 				},
 				"connection_id": {
 					"type": "string",
@@ -12320,7 +12372,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "record_requirement",
 		"label": "DevSpec: Record Requirement",
-		"description": "Record a project requirement: a standing obligation whose violation blocks work once its checks clear. The bar is very high: a requirement is rare, a commitment that everything from now on is held to. Never save or propose an unasked-for requirement silently in the store — instead, speak up and suggest one in conversation when you spot a candidate (when the person points out a recurring mistake that keeps creeping back in across tasks or states a non-negotiable project-wide 'always' or 'never' obligation meant to hold from now on, and it is a checkable property of what future work actually delivers — its code changes, or its written deliverables on work with no code — rather than a one-off task detail, a revisitable design decision memory, or an agent workflow rule): when you spot a candidate requirement, ask the person in conversation first, explaining plainly what a requirement is, how it differs from a memory (a memory records a decision and its reason, which later work can revisit; a requirement is an obligation every later piece of work must meet, checked against what that work actually delivers: its code changes, or the written deliverables of work with no code), and that breaking a requirement blocks work. When a Maintainer or Project Lead explicitly asks for one or says yes in conversation, record it in one step (core.ask-before-recording-requirements in devspec://product/implementation-contract). Keep each requirement atomic around one cohesive obligation: put a trigger-oriented summary (when the requirement applies) in summary, full readable behaviour, scope and exception detail in body, supporting reference or specification links in companion_links, and code-level implementation guidance (file paths, symbols, database columns, code snippets) in ai_instructions. Writes that put code/paths/CSS in body or bundle unrelated subjects are rejected at write time. A Contributor's or Reviewed Contributor's requirement is saved as a non-binding proposal (outcome queued_for_review) until a Maintainer or Project Lead accepts it; a Maintainer's or Project Lead's explicit creation commits (outcome committed) and carries checks_pending until its own conflict check clears. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Record a project requirement: a standing obligation whose violation blocks work once its checks clear. The bar is very high: a requirement is rare, a commitment that everything from now on is held to. Never save or propose an unasked-for requirement silently in the store — instead, speak up and suggest one in conversation when you spot a candidate (when the person points out a recurring mistake that keeps creeping back in across tasks or states a non-negotiable project-wide 'always' or 'never' obligation meant to hold from now on, and it is a checkable property of what future work actually delivers — its code changes, or its written deliverables on work with no code — rather than a one-off task detail, a revisitable design decision memory, or an agent workflow rule): when you spot a candidate requirement, ask the person in conversation first, explaining plainly what a requirement is, how it differs from a memory (a memory records a decision and its reason, which later work can revisit; a requirement is an obligation every later piece of work must meet, checked against what that work actually delivers: its code changes, or the written deliverables of work with no code), and that breaking a requirement blocks work. When a Maintainer or Project Lead explicitly asks for one or says yes in conversation, record it in one step (core.ask-before-recording-requirements in devspec://product/implementation-contract). Write strong requirements up front: state a durable, checkable principle or outcome (never brittle case-by-case micro-rules), define clear scope and boundaries (for example, product UI versus background jobs or plugins, and legitimate carve-outs) so checkers do not overreach, and hold every draft to a true project-wide merge-blocking commitment bar rather than one person's preference. Keep each requirement atomic around one cohesive obligation: put a trigger-oriented summary (when the requirement applies) in summary, full readable behaviour, scope and exception detail in body, supporting reference or specification links in companion_links, and code-level implementation guidance (file paths, symbols, database columns, code snippets) in ai_instructions. Writes that put code/paths/CSS in body or bundle unrelated subjects are rejected at write time. A Contributor's or Reviewed Contributor's requirement is saved as a non-binding proposal (outcome queued_for_review) until a Maintainer or Project Lead accepts it; a Maintainer's or Project Lead's explicit creation commits (outcome committed) and carries checks_pending until its own conflict check clears. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"searchIntent": "record create save new project requirement obligation invariant must comply",
 		"modelInputSchema": {
 			"type": "object",
@@ -12339,7 +12391,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"body": {
 					"type": "string",
-					"description": "Readable behaviour, scope, conditions, and exception detail in Markdown. Keep code-level pointers (file paths, function/symbol names, database columns, CSS classes, code snippets) out of body and in ai_instructions."
+					"description": "Readable behaviour, scope, conditions, and exception detail in Markdown. State a durable, checkable principle with clear scope and boundaries rather than brittle case-by-case rules. Keep code-level pointers (file paths, function/symbol names, database columns, CSS classes, code snippets) out of body and in ai_instructions."
 				},
 				"ai_instructions": {
 					"description": "Optional code-level agent guidance in Markdown: file paths, function/symbol names, database tables/columns, CSS classes, and code snippets. Excluded from embeddings and intent screening. Omitted: none.",
@@ -12409,6 +12461,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
+				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -12453,7 +12510,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"body": {
 					"type": "string",
-					"description": "Readable behaviour, scope, conditions, and exception detail in Markdown. Keep code-level pointers (file paths, function/symbol names, database columns, CSS classes, code snippets) out of body and in ai_instructions."
+					"description": "Readable behaviour, scope, conditions, and exception detail in Markdown. State a durable, checkable principle with clear scope and boundaries rather than brittle case-by-case rules. Keep code-level pointers (file paths, function/symbol names, database columns, CSS classes, code snippets) out of body and in ai_instructions."
 				},
 				"ai_instructions": {
 					"description": "Optional code-level agent guidance in Markdown: file paths, function/symbol names, database tables/columns, CSS classes, and code snippets. Excluded from embeddings and intent screening. Omitted: none.",
@@ -12524,6 +12581,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
 				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
+				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
 					"type": "string"
@@ -12560,7 +12622,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "supersede_requirement",
 		"label": "DevSpec: Supersede Requirement",
-		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Keep the replacement stated as a durable, checkable principle with explicit scope and boundaries rather than brittle case-by-case rules, held to a true project-wide merge-blocking commitment bar. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"searchIntent": "replace supersede requirement new version changed obligation scope exceptions",
 		"modelInputSchema": {
 			"type": "object",
@@ -12661,6 +12723,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
 				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
+				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
@@ -12779,6 +12846,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
 				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
+				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
@@ -12808,7 +12880,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "update_requirement",
 		"label": "DevSpec: Update Requirement",
-		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Keep wording stated as a durable, checkable principle with explicit scope and boundaries rather than brittle case-by-case rules, held to a true project-wide merge-blocking commitment bar. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance. Write requirements as durable, checkable principles with clear scope and boundaries (not brittle case-by-case rules or personal preferences): if wording looks overly blunt, un-scoped, or below the project-wide commitment bar, nothing is saved and the reply returns outcome wording_suggestion with a plain-language suggestion and a one-use wording_check_ack.",
 		"searchIntent": "update edit refine wording summary tags ai_instructions existing requirement",
 		"modelInputSchema": {
 			"type": "object",
@@ -12893,6 +12965,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
+				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
 				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
@@ -12994,6 +13071,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"format": "uuid",
 					"description": "The home_check_ack from a home_suggestion reply. Send it to keep the entry in the home you wrote it to, or when writing it in the home the check suggested, so it is not checked again or sent back. It is yours alone, works once, stays valid when you change the wording, and lasts 24 hours. Omitted: DevSpec checks the entry belongs here before saving."
+				},
+				"wording_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The wording_check_ack from a wording_suggestion reply. Send it to confirm saving the requirement as written (or after minor tweaks) without re-triggering the wording nudge. It is yours alone, works once, stays valid when you tweak the wording, and lasts 24 hours. Omit it after tightening the wording if you want DevSpec to re-check the revised draft."
 				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",

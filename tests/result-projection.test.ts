@@ -1074,7 +1074,7 @@ test("model tool schemas and projection families require an explicit contract-ba
 		// timing. No required input moved, verb count (107 model / 12 pump / 1 never-model) and
 		// projection families unchanged. Benchmark before/after: initial surface 91,272 -> 91,586
 		// estimated tokens; every check passes.
-		"c2b6f9b42b15f12dd2edf48433aa626229372eb27599a2a6dd83e9815bc993c8",
+		"da34d0688cdd3942be4f960a101d39a77d49302af470b0d3b258e58d5a022710",
 		"a model-facing schema or projection family changed; review quality/budget coverage, then update this fingerprint deliberately",
 	);
 });

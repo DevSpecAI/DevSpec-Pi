@@ -2,14 +2,14 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: 081c1930356d9c20da2852b8d82d5906c1aa578346d22f0de84fb4be3cc14fdb
- * Description fingerprint: 548a64983bb90859ba4990fa6a953242db1acc4fa599a33d4b07b30daecdbb76
- * Regenerated: 2026-11-30T08:11:55.776Z
+ * Schema fingerprint: cda360421a910e6662b4cb72201eb7e3e91a86f9023b6ec1e310fc985ccada6b
+ * Description fingerprint: f32eb702250b13bbe94ce6526fe880e9c3a0d0fe9672cc17358b638882d69ea3
+ * Regenerated: 2026-11-30T10:00:00.000Z
  */
-export const MCP_CATALOG_FINGERPRINT = "081c1930356d9c20da2852b8d82d5906c1aa578346d22f0de84fb4be3cc14fdb";
-export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "548a64983bb90859ba4990fa6a953242db1acc4fa599a33d4b07b30daecdbb76";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-30T08:11:55.776Z";
-export const TOOL_CATALOG_VERSION = "8d67cb94de7eac2a1dd8b039be59e0b4d847972ddfc60d54717f8bfe68d55213";
+export const MCP_CATALOG_FINGERPRINT = "cda360421a910e6662b4cb72201eb7e3e91a86f9023b6ec1e310fc985ccada6b";
+export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "f32eb702250b13bbe94ce6526fe880e9c3a0d0fe9672cc17358b638882d69ea3";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-30T10:00:00.000Z";
+export const TOOL_CATALOG_VERSION = "83f265a5710ae32817155d1ebb881757239c9b592d011fd5992375081de022ba";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "add_commit_reference",
@@ -74,7 +74,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "create_task",
 		"name": "create task",
-		"description": "Create a new task: a title, a complete plain-English description, the intent behind it and checkable acceptance criteria. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Search for an existing item first (search_tasks); whether work should be tracked at all is set by work_entry_contract in devspec://product/implementation-contract. For work already done, use record_completed_work; for new scope found while working on another item, pass follow_up_from_task_id. With session_id the item also gets a card in that room. It can come back preview_required: nothing was created, and the response lists the active, deferred or rejected tasks and briefs the draft overlaps, with a receipt_id. Prefer extending the existing task or brief, and talk a prior rejection through with the person before reviving it; resend the same call with preview_ack only when a separate task is genuinely intended (core.prefer-existing-records-on-overlap). It can come back queued_for_review with a proposal_id: the item is saved as suggested work, and nothing is authorised until a Maintainer accepts it.",
+		"description": "Create a new task: a title, a complete plain-English description, the intent behind it and checkable acceptance criteria. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Keep each non-Brief task sized for one focused pull request (multi-step vertical slices are fine; work spanning multiple independently-shippable subsystems, layers, or milestones belongs in a Brief with smaller child tasks): if a non-Brief draft looks clearly oversized, nothing is saved and the reply returns outcome task_size_suggestion with a plain-language split suggestion and a one-use size_check_ack. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Search for an existing item first (search_tasks); whether work should be tracked at all is set by work_entry_contract in devspec://product/implementation-contract. For work already done, use record_completed_work; for new scope found while working on another item, pass follow_up_from_task_id. With session_id the item also gets a card in that room. It can come back preview_required: nothing was created, and the response lists the active, deferred or rejected tasks and briefs the draft overlaps, with a receipt_id. Prefer extending the existing task or brief, and talk a prior rejection through with the person before reviving it; resend the same call with preview_ack only when a separate task is genuinely intended (core.prefer-existing-records-on-overlap). It can come back queued_for_review with a proposal_id: the item is saved as suggested work, and nothing is authorised until a Maintainer accepts it.",
 		"intent": "create capture requested new durable task feature bug work task"
 	},
 	{
@@ -632,7 +632,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "update_task",
 		"name": "update task",
-		"description": "Edit an existing task's details (title, description, intent, criteria, guidance, notes, type, priority, tags, due date, assignee, brief, whether it is human-only or involves no code) or park, block, dismiss or resume it. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Prefer description_edits for local changes, keep criterion ids, and pass expected_version from your last read so a stale edit is refused instead of overwriting someone else's. Before changing lifecycle, tell the person which change you are making and why. Claiming, delivering, failing and releasing work, and reopening finished work, have their own tools: claim_work_item, record_implementation, fail_work_item, release_work_item and reopen_task. A change to the title, description, intent or criteria can come back queued_for_review with a proposal_id; it changes nothing until a Maintainer accepts it.",
+		"description": "Edit an existing task's details (title, description, intent, criteria, guidance, notes, type, priority, tags, due date, assignee, brief, whether it is human-only or involves no code) or park, block, dismiss or resume it. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Keep each non-Brief task sized for one focused pull request (multi-step vertical slices are fine; work spanning multiple independently-shippable subsystems, layers, or milestones belongs in a Brief with smaller child tasks): if a non-Brief draft looks clearly oversized, nothing is saved and the reply returns outcome task_size_suggestion with a plain-language split suggestion and a one-use size_check_ack. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Prefer description_edits for local changes, keep criterion ids, and pass expected_version from your last read so a stale edit is refused instead of overwriting someone else's. Before changing lifecycle, tell the person which change you are making and why. Claiming, delivering, failing and releasing work, and reopening finished work, have their own tools: claim_work_item, record_implementation, fail_work_item, release_work_item and reopen_task. A change to the title, description, intent or criteria can come back queued_for_review with a proposal_id; it changes nothing until a Maintainer accepts it.",
 		"intent": "edit update existing task task specification criteria priority tags assignee park defer dismiss block resume"
 	},
 	{
@@ -5689,7 +5689,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "update_task",
 		"label": "DevSpec: Update Task",
-		"description": "Edit an existing task's details (title, description, intent, criteria, guidance, notes, type, priority, tags, due date, assignee, brief, whether it is human-only or involves no code) or park, block, dismiss or resume it. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Prefer description_edits for local changes, keep criterion ids, and pass expected_version from your last read so a stale edit is refused instead of overwriting someone else's. Before changing lifecycle, tell the person which change you are making and why. Claiming, delivering, failing and releasing work, and reopening finished work, have their own tools: claim_work_item, record_implementation, fail_work_item, release_work_item and reopen_task. A change to the title, description, intent or criteria can come back queued_for_review with a proposal_id; it changes nothing until a Maintainer accepts it.",
+		"description": "Edit an existing task's details (title, description, intent, criteria, guidance, notes, type, priority, tags, due date, assignee, brief, whether it is human-only or involves no code) or park, block, dismiss or resume it. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Keep each non-Brief task sized for one focused pull request (multi-step vertical slices are fine; work spanning multiple independently-shippable subsystems, layers, or milestones belongs in a Brief with smaller child tasks): if a non-Brief draft looks clearly oversized, nothing is saved and the reply returns outcome task_size_suggestion with a plain-language split suggestion and a one-use size_check_ack. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Prefer description_edits for local changes, keep criterion ids, and pass expected_version from your last read so a stale edit is refused instead of overwriting someone else's. Before changing lifecycle, tell the person which change you are making and why. Claiming, delivering, failing and releasing work, and reopening finished work, have their own tools: claim_work_item, record_implementation, fail_work_item, release_work_item and reopen_task. A change to the title, description, intent or criteria can come back queued_for_review with a proposal_id; it changes nothing until a Maintainer accepts it.",
 		"searchIntent": "edit update existing task task specification criteria priority tags assignee park defer dismiss block resume",
 		"modelInputSchema": {
 			"type": "object",
@@ -5981,6 +5981,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "The receipt_id from a preview_required overlap preview on update_task, confirming this exact specification edit should still be saved despite overlapping active, deferred, or not_wanted items. Send it only when keeping both tasks separate is genuinely intended; otherwise fold unique details into the existing task or resolve the duplicate. Any change to title, intent, description or acceptance_criteria invalidates the receipt. Omitted: overlapping material edits return preview_required without changing the task."
 				},
+				"size_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The size_check_ack from a task_size_suggestion reply. Send it to confirm saving the task at its current scope without re-triggering the oversized-task nudge. It is yours alone, works once, stays valid if you tweak the draft, and lasts 24 hours. Omit it after trimming or splitting the scope if you want DevSpec to re-check the revised draft."
+				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
@@ -6288,6 +6293,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"format": "uuid",
 					"description": "The receipt_id from a preview_required overlap preview on update_task, confirming this exact specification edit should still be saved despite overlapping active, deferred, or not_wanted items. Send it only when keeping both tasks separate is genuinely intended; otherwise fold unique details into the existing task or resolve the duplicate. Any change to title, intent, description or acceptance_criteria invalidates the receipt. Omitted: overlapping material edits return preview_required without changing the task."
 				},
+				"size_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The size_check_ack from a task_size_suggestion reply. Send it to confirm saving the task at its current scope without re-triggering the oversized-task nudge. It is yours alone, works once, stays valid if you tweak the draft, and lasts 24 hours. Omit it after trimming or splitting the scope if you want DevSpec to re-check the revised draft."
+				},
 				"project_id": {
 					"description": "The project you expect the record this call names to be in. The record sets the project; a project_id that names a different one, or differs from the connection your client signed in as, is refused and nothing is run. Omitted: the record's own project.",
 					"type": "string"
@@ -6315,7 +6325,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "create_task",
 		"label": "DevSpec: Create Task",
-		"description": "Create a new task: a title, a complete plain-English description, the intent behind it and checkable acceptance criteria. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Search for an existing item first (search_tasks); whether work should be tracked at all is set by work_entry_contract in devspec://product/implementation-contract. For work already done, use record_completed_work; for new scope found while working on another item, pass follow_up_from_task_id. With session_id the item also gets a card in that room. It can come back preview_required: nothing was created, and the response lists the active, deferred or rejected tasks and briefs the draft overlaps, with a receipt_id. Prefer extending the existing task or brief, and talk a prior rejection through with the person before reviving it; resend the same call with preview_ack only when a separate task is genuinely intended (core.prefer-existing-records-on-overlap). It can come back queued_for_review with a proposal_id: the item is saved as suggested work, and nothing is authorised until a Maintainer accepts it.",
+		"description": "Create a new task: a title, a complete plain-English description, the intent behind it and checkable acceptance criteria. Keep each task atomic around one primary subject or cohesive deliverable; when work spans independent deliverables, unrelated subjects, or separate carve-outs, create separate tasks (or child tasks under a parent brief) and connect them with parent_task_id, follow_up_from_task_id, or link_tasks instead of bundling them into one task. Keep each non-Brief task sized for one focused pull request (multi-step vertical slices are fine; work spanning multiple independently-shippable subsystems, layers, or milestones belongs in a Brief with smaller child tasks): if a non-Brief draft looks clearly oversized, nothing is saved and the reply returns outcome task_size_suggestion with a plain-language split suggestion and a one-use size_check_ack. Writes that violate field placement (code/paths/CSS in prose), substance or self-contained intent completeness, or single-subject atomicity are rejected at write time. Search for an existing item first (search_tasks); whether work should be tracked at all is set by work_entry_contract in devspec://product/implementation-contract. For work already done, use record_completed_work; for new scope found while working on another item, pass follow_up_from_task_id. With session_id the item also gets a card in that room. It can come back preview_required: nothing was created, and the response lists the active, deferred or rejected tasks and briefs the draft overlaps, with a receipt_id. Prefer extending the existing task or brief, and talk a prior rejection through with the person before reviving it; resend the same call with preview_ack only when a separate task is genuinely intended (core.prefer-existing-records-on-overlap). It can come back queued_for_review with a proposal_id: the item is saved as suggested work, and nothing is authorised until a Maintainer accepts it.",
 		"searchIntent": "create capture requested new durable task feature bug work task",
 		"modelInputSchema": {
 			"type": "object",
@@ -6505,6 +6515,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"format": "uuid",
 					"description": "The receipt_id from a preview_required overlap preview on create_task, confirming this exact task draft should still be created despite overlapping active, deferred, or not_wanted items. Send it only when a separate task is genuinely intended; otherwise extend the task or brief the preview named. Any change to title, intent, description or acceptance_criteria invalidates the receipt. Omitted: overlapping drafts return preview_required without creating."
+				},
+				"size_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The size_check_ack from a task_size_suggestion reply. Send it to confirm saving the task at its current scope without re-triggering the oversized-task nudge. It is yours alone, works once, stays valid if you tweak the draft, and lasts 24 hours. Omit it after trimming or splitting the scope if you want DevSpec to re-check the revised draft."
 				},
 				"agent_name": {
 					"type": "string",
@@ -6725,6 +6740,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"format": "uuid",
 					"description": "The receipt_id from a preview_required overlap preview on create_task, confirming this exact task draft should still be created despite overlapping active, deferred, or not_wanted items. Send it only when a separate task is genuinely intended; otherwise extend the task or brief the preview named. Any change to title, intent, description or acceptance_criteria invalidates the receipt. Omitted: overlapping drafts return preview_required without creating."
+				},
+				"size_check_ack": {
+					"type": "string",
+					"format": "uuid",
+					"description": "The size_check_ack from a task_size_suggestion reply. Send it to confirm saving the task at its current scope without re-triggering the oversized-task nudge. It is yours alone, works once, stays valid if you tweak the draft, and lasts 24 hours. Omit it after trimming or splitting the scope if you want DevSpec to re-check the revised draft."
 				},
 				"agent_name": {
 					"type": "string",

@@ -2,8 +2,9 @@ name: DevSpec Pi checks
 
 on:
   pull_request:
+  merge_group:
   push:
-    branches: [main]
+    branches: [staging, main]
   workflow_dispatch:
 
 concurrency:

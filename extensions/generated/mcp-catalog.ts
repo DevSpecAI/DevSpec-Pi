@@ -2,14 +2,14 @@
 /**
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
- * Schema fingerprint: cda360421a910e6662b4cb72201eb7e3e91a86f9023b6ec1e310fc985ccada6b
- * Description fingerprint: f32eb702250b13bbe94ce6526fe880e9c3a0d0fe9672cc17358b638882d69ea3
- * Regenerated: 2026-11-30T10:00:00.000Z
+ * Schema fingerprint: 625e08613c1ccfb9f13536c14179558bc23ea829b63dd58b7b5c71e46bc32c5b
+ * Description fingerprint: daedaab7edd38e5b4fa148e6fa927d44129933b6addf9e1489478d53c643c9bf
+ * Regenerated: 2026-11-30T16:04:21.394Z
  */
-export const MCP_CATALOG_FINGERPRINT = "cda360421a910e6662b4cb72201eb7e3e91a86f9023b6ec1e310fc985ccada6b";
-export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "f32eb702250b13bbe94ce6526fe880e9c3a0d0fe9672cc17358b638882d69ea3";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-30T10:00:00.000Z";
-export const TOOL_CATALOG_VERSION = "83f265a5710ae32817155d1ebb881757239c9b592d011fd5992375081de022ba";
+export const MCP_CATALOG_FINGERPRINT = "625e08613c1ccfb9f13536c14179558bc23ea829b63dd58b7b5c71e46bc32c5b";
+export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "daedaab7edd38e5b4fa148e6fa927d44129933b6addf9e1489478d53c643c9bf";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-30T16:04:21.394Z";
+export const TOOL_CATALOG_VERSION = "a4875f20209a985d304c69dc1500868993111e46a10933858d01c76eb83123e6";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "add_commit_reference",
@@ -142,6 +142,12 @@ export const TOOL_SEARCH_DOCUMENTS = [
 		"name": "get decisions",
 		"description": "List the project's decisions, most recently updated first, as cards: memories of type decision, including how things are built. Current versions only, whether in discussion or decided. Conventions, insights and risks are not included: find those with get_conventions, or search_memories and its type filter. Use search_memories when you know the topic, and read a chosen record with get_memory. page.total_matching counts the decisions matching your filters; pass page.next_offset as offset for the next page.",
 		"intent": "list browse recorded project decisions what have we decided"
+	},
+	{
+		"id": "get_dependency_lifecycle",
+		"name": "get dependency lifecycle",
+		"description": "Read the project's full Dependencies lifecycle in parity with Delivery's Dependencies tab — without needing to guess pull request numbers first. Returns summary counts and the matching sections: waiting_to_merge (open green-lit dependency pull requests), in_flight (merged runtime updates waiting for deploy, checking on live, waiting on a person, or rolling back — with individual post_deploy_check_items, proof, handoff status, human_instructions, and holds_release_readiness), superseded (replaced or removed_from_branch updates with verified superseded_by links to the replacing pull request, review, or task), landed (build-only, verified_on_live, and superseded/removed updates with release status), held_back (standing held-back and rolled-back dependency judgements with full rollback timelines, knock-on blocker connections, and linked migration_tasks), and accepted_advisories. Filter by status (defaults to \"all\") and optional package_name; both narrow database reads directly. Every returned section carries explicit pagination metadata (offset, limit, returned, total_matching, has_more, next_offset) — pass next_offset as offset to read further pages. Read-only.",
+		"intent": "read project dependency lifecycle in flight post deploy checks waiting on human superseded held back rolled back landed accepted advisories release holds"
 	},
 	{
 		"id": "get_discussion_point",
@@ -404,8 +410,8 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "record_dependency_review",
 		"name": "record dependency review",
-		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\"`) after a merged `runtime` dependency update deploys to the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks the merged update as in-flight for live post-deploy verification once the tracking-branch deployment completes, holding production release readiness on two-branch projects while pending or failing. On a live post-deploy check, pass `post_deploy_verdict` (`\"passed\"` or `\"failed\"`) with concrete live verification evidence in `post_deploy_findings` (or `findings`); when `post_deploy_verdict` is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline.",
-		"intent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks rollback"
+		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\" | \"could_not_check\" | \"waiting_on_human\" | \"superseded\" | \"removed_from_branch\"`, or per-check `check_results`) after a merged `runtime` dependency update lands on the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (or `post_deploy_check_items`, required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks each post-deploy check as an individual criterion and holds production release readiness on two-branch projects while pending, waiting on a maintainer, or rolling back. On a live post-deploy check, pass `check_results` (per-check verdicts: `passed` with concrete proof, `failed`, `could_not_check` with a free-text reason, or `waiting_on_human` with plain-English `human_instructions`) and/or `post_deploy_verdict` with concrete evidence in `post_deploy_findings` (or `findings`). When any check is `could_not_check`, DevSpec offers the unsettled checks once to another eligible connected agent on the project before moving remaining open checks to Waiting on you (`waiting_on_human`), pausing automatic retries without opening an Incident. When `post_deploy_verdict` (or any check) is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline. When `post_deploy_verdict` is `\"superseded\"` or `\"removed_from_branch\"`, name what replaced or removed the update on the tracking branch (`superseded_by_review_id`, `superseded_by_pull_request_number`, `superseded_by_pull_request_id`, or `superseded_by_task_id`); DevSpec verifies that the named replacement actually merged onto the repository's tracking branch before accepting it and lifting the hold.",
+		"intent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks check_results could_not_check waiting_on_human rollback superseded removed_from_branch"
 	},
 	{
 		"id": "record_duplicate_nonmatch",
@@ -703,6 +709,7 @@ export const MODEL_VERB_NAMES = [
 	"generate_commit_message",
 	"validate_commit_reference",
 	"get_pull_request",
+	"get_dependency_lifecycle",
 	"get_goals",
 	"get_project_goals",
 	"get_database_schema",
@@ -2400,6 +2407,109 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				"pull_request_id": {
 					"type": "string",
 					"description": "DevSpec's pull request UUID, as the opening message of a pull-request discussion or a timeline event carries it. Takes precedence over number. Omitted: number is used."
+				},
+				"project_id": {
+					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
+					"type": "string"
+				},
+				"git_remote": {
+					"description": "Your `git remote get-url origin`. Used when project_id is omitted and you can reach more than one project. A verified match outranks the folder pin; a remote that several of your projects track needs the pin or project_id. Omitted: not used.",
+					"type": "string"
+				},
+				"pinned_project_id": {
+					"description": "The project_id from `.devspec/project.json`, if the folder has one. Used when project_id is omitted, you can reach more than one project and git_remote resolves no single project. A pin you cannot access is ignored. Omitted: not used.",
+					"type": "string"
+				}
+			}
+		},
+		"kind": "model"
+	},
+	{
+		"name": "get_dependency_lifecycle",
+		"label": "DevSpec: Get Dependency Lifecycle",
+		"description": "Read the project's full Dependencies lifecycle in parity with Delivery's Dependencies tab — without needing to guess pull request numbers first. Returns summary counts and the matching sections: waiting_to_merge (open green-lit dependency pull requests), in_flight (merged runtime updates waiting for deploy, checking on live, waiting on a person, or rolling back — with individual post_deploy_check_items, proof, handoff status, human_instructions, and holds_release_readiness), superseded (replaced or removed_from_branch updates with verified superseded_by links to the replacing pull request, review, or task), landed (build-only, verified_on_live, and superseded/removed updates with release status), held_back (standing held-back and rolled-back dependency judgements with full rollback timelines, knock-on blocker connections, and linked migration_tasks), and accepted_advisories. Filter by status (defaults to \"all\") and optional package_name; both narrow database reads directly. Every returned section carries explicit pagination metadata (offset, limit, returned, total_matching, has_more, next_offset) — pass next_offset as offset to read further pages. Read-only.",
+		"searchIntent": "read project dependency lifecycle in flight post deploy checks waiting on human superseded held back rolled back landed accepted advisories release holds",
+		"modelInputSchema": {
+			"type": "object",
+			"properties": {
+				"status": {
+					"type": "string",
+					"enum": [
+						"all",
+						"in_flight",
+						"waiting_on_human",
+						"waiting_to_merge",
+						"superseded",
+						"landed",
+						"held_back",
+						"accepted_advisories"
+					],
+					"description": "Which lifecycle section to read: \"all\" (default — every section and summary counts), \"in_flight\", \"waiting_on_human\", \"waiting_to_merge\", \"superseded\", \"landed\", \"held_back\", or \"accepted_advisories\"."
+				},
+				"package_name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 500,
+					"description": "Optional exact package name (case-insensitive for reviews, exact for dependency judgements) to narrow the read to one dependency, e.g. \"resend\" or \"@clerk/nextjs\"."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"description": "Items per section per page, 1 to 100. Defaults to 25."
+				},
+				"offset": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Items to skip per returned section. Pass a section page.next_offset to read the next page. Defaults to 0."
+				},
+				"project_id": {
+					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
+					"type": "string"
+				},
+				"git_remote": {
+					"description": "Your `git remote get-url origin`. Used when project_id is omitted and you can reach more than one project. A verified match outranks the folder pin; a remote that several of your projects track needs the pin or project_id. Omitted: not used.",
+					"type": "string"
+				},
+				"pinned_project_id": {
+					"description": "The project_id from `.devspec/project.json`, if the folder has one. Used when project_id is omitted, you can reach more than one project and git_remote resolves no single project. A pin you cannot access is ignored. Omitted: not used.",
+					"type": "string"
+				}
+			}
+		},
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"status": {
+					"type": "string",
+					"enum": [
+						"all",
+						"in_flight",
+						"waiting_on_human",
+						"waiting_to_merge",
+						"superseded",
+						"landed",
+						"held_back",
+						"accepted_advisories"
+					],
+					"description": "Which lifecycle section to read: \"all\" (default — every section and summary counts), \"in_flight\", \"waiting_on_human\", \"waiting_to_merge\", \"superseded\", \"landed\", \"held_back\", or \"accepted_advisories\"."
+				},
+				"package_name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 500,
+					"description": "Optional exact package name (case-insensitive for reviews, exact for dependency judgements) to narrow the read to one dependency, e.g. \"resend\" or \"@clerk/nextjs\"."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"description": "Items per section per page, 1 to 100. Defaults to 25."
+				},
+				"offset": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Items to skip per returned section. Pass a section page.next_offset to read the next page. Defaults to 0."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -9646,8 +9756,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "record_dependency_review",
 		"label": "DevSpec: Record Dependency Review",
-		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\"`) after a merged `runtime` dependency update deploys to the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks the merged update as in-flight for live post-deploy verification once the tracking-branch deployment completes, holding production release readiness on two-branch projects while pending or failing. On a live post-deploy check, pass `post_deploy_verdict` (`\"passed\"` or `\"failed\"`) with concrete live verification evidence in `post_deploy_findings` (or `findings`); when `post_deploy_verdict` is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline.",
-		"searchIntent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks rollback",
+		"description": "Record your review of a Dependabot or Renovate update — or an agent-opened pull request into the tracking branch that regenerates a coupled lockfile or combines coupled dependency pins without changing project application code — on its pull request, or record the live post-deploy check outcome (`post_deploy_verdict: \"passed\" | \"failed\" | \"could_not_check\" | \"waiting_on_human\" | \"superseded\" | \"removed_from_branch\"`, or per-check `check_results`) after a merged `runtime` dependency update lands on the tracking branch. Use it for an update that needs no change to project code: such a pull request needs no task, so what you found and its structured runtime impact summary live on the pull request instead. On a pre-merge review, call it only after you have grounded in how the project uses the package (`build_only` vs customer-reachable `runtime`), read the release notes for every version the update skips (plus the supplier's current API documentation and deprecation notices whenever the package is an external service client or library), checked changed requirements, and run the project's checks on the update; every pre-merge review requires `head_sha`, `findings`, `runtime_scope` (`\"build_only\"` or `\"runtime\"`), `affected_areas`, `potential_risks`, and `post_deploy_checks` (or `post_deploy_check_items`, required whenever `runtime_scope` is `\"runtime\"`). When `runtime_scope` is `\"runtime\"`, DevSpec tracks each post-deploy check as an individual criterion and holds production release readiness on two-branch projects while pending, waiting on a maintainer, or rolling back. On a live post-deploy check, pass `check_results` (per-check verdicts: `passed` with concrete proof, `failed`, `could_not_check` with a free-text reason, or `waiting_on_human` with plain-English `human_instructions`) and/or `post_deploy_verdict` with concrete evidence in `post_deploy_findings` (or `findings`). When any check is `could_not_check`, DevSpec offers the unsettled checks once to another eligible connected agent on the project before moving remaining open checks to Waiting on you (`waiting_on_human`), pausing automatic retries without opening an Incident. When `post_deploy_verdict` (or any check) is `\"failed\"`, check `get_incidents` first so you wait behind any related incident work already underway on that repository/branch rather than racing to open a duplicate revert pull request, or open one clean revert pull request into the tracking branch and pass `rollback_pull_request_number` and `merge_when_cleared: true` so DevSpec opens a live Incident, links the revert pull request as `awaiting_followup`, and records or updates the dependency's Held back entry (`Rolled back after live check`) with the complete timeline. When `post_deploy_verdict` is `\"superseded\"` or `\"removed_from_branch\"`, name what replaced or removed the update on the tracking branch (`superseded_by_review_id`, `superseded_by_pull_request_number`, `superseded_by_pull_request_id`, or `superseded_by_task_id`); DevSpec verifies that the named replacement actually merged onto the repository's tracking branch before accepting it and lifting the hold.",
+		"searchIntent": "record dependency review green light dependabot renovate pull request update release notes compatibility runtime impact post deploy checks check_results could_not_check waiting_on_human rollback superseded removed_from_branch",
 		"modelInputSchema": {
 			"type": "object",
 			"properties": {
@@ -9677,12 +9787,12 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"review_id": {
 					"type": "string",
-					"description": "For a live post-deploy check (`post_deploy_verdict`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
+					"description": "For a live post-deploy check (`post_deploy_verdict` or `check_results`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
 				},
 				"head_sha": {
 					"type": "string",
 					"pattern": "^[0-9a-fA-F]{40}$",
-					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict."
+					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict or check_results."
 				},
 				"findings": {
 					"type": "string",
@@ -9720,7 +9830,34 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"type": "string",
 						"minLength": 1
 					},
-					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime'; optional or [] when runtime_scope is 'build_only')."
+					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime' unless post_deploy_check_items is supplied; optional or [] when runtime_scope is 'build_only')."
+				},
+				"post_deploy_check_items": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"description": {
+								"type": "string",
+								"minLength": 1
+							},
+							"requires_human": {
+								"type": "boolean"
+							},
+							"human_instructions": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"description"
+						]
+					},
+					"description": "Optional structured pre-merge post-deploy check items with optional upfront requires_human hint and plain-English human_instructions. When provided, each item is stored with a stable id alongside post_deploy_checks."
 				},
 				"merge_when_cleared": {
 					"type": "boolean",
@@ -9778,14 +9915,61 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"enum": [
 						"passed",
-						"failed"
+						"failed",
+						"could_not_check",
+						"waiting_on_human",
+						"superseded",
+						"removed_from_branch"
 					],
-					"description": "When recording the live post-deploy check outcome for a merged runtime dependency update: 'passed' (marks the update verified_on_live and clears the release-readiness hold) or 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry with the complete rollback timeline)."
+					"description": "When recording the post-deploy check outcome for a merged runtime dependency update: 'passed' (marks open checks passed and clears the release-readiness hold), 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry), 'could_not_check' (offers unsettled checks once to another eligible connected agent on the project before moving remaining open checks to Waiting on you), 'waiting_on_human' (moves open checks directly to Waiting on you with plain-English human_instructions without opening an Incident), 'superseded' (marks an unchecked update superseded by a newer verified merge onto the tracking branch), or 'removed_from_branch' (marks an unchecked update no longer on the tracking branch after a verified merge removed or replaced it)."
+				},
+				"check_results": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"description": {
+								"type": "string",
+								"minLength": 1
+							},
+							"verdict": {
+								"type": "string",
+								"enum": [
+									"passed",
+									"failed",
+									"could_not_check",
+									"waiting_on_human"
+								]
+							},
+							"evidence": {
+								"type": "string"
+							},
+							"reason": {
+								"type": "string"
+							},
+							"human_instructions": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"verdict"
+						]
+					},
+					"description": "Per-check post-deploy verdicts matching each check item by id (preferred) or description. Use 'passed' with concrete proof in evidence, 'failed' with what broke in evidence, 'could_not_check' with a free-text reason (DevSpec offers unsettled items once to another connected agent before moving remaining open checks to Waiting on you), or 'waiting_on_human' with plain-English human_instructions telling a maintainer what to check, where to look, and what good looks like."
+				},
+				"human_instructions": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Plain-English instructions for a maintainer on what to check, where to look, and what good looks like when recording post_deploy_verdict: 'waiting_on_human' or 'could_not_check'."
 				},
 				"post_deploy_findings": {
 					"type": "string",
 					"minLength": 1,
-					"description": "When recording a post-deploy check outcome (`post_deploy_verdict`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when `post_deploy_verdict` is 'failed'). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); a 'passed' verdict has no limit."
+					"description": "When recording a post-deploy check outcome (`post_deploy_verdict` or `check_results`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when failing, or why you could not check, or why the update is superseded/removed). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); other verdicts have no limit."
 				},
 				"rollback_pull_request_number": {
 					"anyOf": [
@@ -9797,11 +9981,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "When `post_deploy_verdict` is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
 				},
 				"held_back_reason": {
 					"type": "string",
-					"description": "When `post_deploy_verdict` is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
 				},
 				"blocker_kind": {
 					"type": "string",
@@ -9811,7 +9995,31 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"code_adaptation",
 						"coordinated_rollout"
 					],
-					"description": "When `post_deploy_verdict` is 'failed': optional causal blocker classification for the resulting Held back entry."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': optional causal blocker classification for the resulting Held back entry."
+				},
+				"superseded_by_review_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the newer dependency review on the tracking branch that superseded this one. DevSpec verifies it actually merged onto the tracking branch."
+				},
+				"superseded_by_pull_request_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the merged pull request on the tracking branch that replaced or removed this dependency."
+				},
+				"superseded_by_pull_request_number": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "string",
+							"pattern": "^#?\\d+$"
+						}
+					],
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': pull request number (in the same repository) that merged onto the tracking branch and replaced or removed this dependency."
+				},
+				"superseded_by_task_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the task whose merged pull request or landed commit on the tracking branch replaced or removed this dependency."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -9864,12 +10072,12 @@ export const MCP_CATALOG: CatalogEntry[] = [
 				},
 				"review_id": {
 					"type": "string",
-					"description": "For a live post-deploy check (`post_deploy_verdict`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
+					"description": "For a live post-deploy check (`post_deploy_verdict` or `check_results`): the recorded dependency review UUID from the wake job's firing facts. Optional when number or pull_request_id is passed."
 				},
 				"head_sha": {
 					"type": "string",
 					"pattern": "^[0-9a-fA-F]{40}$",
-					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict."
+					"description": "Required for a pre-merge review: the full 40-character commit you reviewed (`gh pr view <number> --json headRefOid`). Optional when recording a post-deploy check via post_deploy_verdict or check_results."
 				},
 				"findings": {
 					"type": "string",
@@ -9907,7 +10115,34 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"type": "string",
 						"minLength": 1
 					},
-					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime'; optional or [] when runtime_scope is 'build_only')."
+					"description": "Concrete live checks to run after the tracking-branch deployment completes (required non-empty whenever runtime_scope is 'runtime' unless post_deploy_check_items is supplied; optional or [] when runtime_scope is 'build_only')."
+				},
+				"post_deploy_check_items": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"description": {
+								"type": "string",
+								"minLength": 1
+							},
+							"requires_human": {
+								"type": "boolean"
+							},
+							"human_instructions": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"description"
+						]
+					},
+					"description": "Optional structured pre-merge post-deploy check items with optional upfront requires_human hint and plain-English human_instructions. When provided, each item is stored with a stable id alongside post_deploy_checks."
 				},
 				"merge_when_cleared": {
 					"type": "boolean",
@@ -9965,14 +10200,61 @@ export const MCP_CATALOG: CatalogEntry[] = [
 					"type": "string",
 					"enum": [
 						"passed",
-						"failed"
+						"failed",
+						"could_not_check",
+						"waiting_on_human",
+						"superseded",
+						"removed_from_branch"
 					],
-					"description": "When recording the live post-deploy check outcome for a merged runtime dependency update: 'passed' (marks the update verified_on_live and clears the release-readiness hold) or 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry with the complete rollback timeline)."
+					"description": "When recording the post-deploy check outcome for a merged runtime dependency update: 'passed' (marks open checks passed and clears the release-readiness hold), 'failed' (opens a live Incident, links rollback_pull_request_number as awaiting_followup, and records or updates the dependency's Held back entry), 'could_not_check' (offers unsettled checks once to another eligible connected agent on the project before moving remaining open checks to Waiting on you), 'waiting_on_human' (moves open checks directly to Waiting on you with plain-English human_instructions without opening an Incident), 'superseded' (marks an unchecked update superseded by a newer verified merge onto the tracking branch), or 'removed_from_branch' (marks an unchecked update no longer on the tracking branch after a verified merge removed or replaced it)."
+				},
+				"check_results": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"description": {
+								"type": "string",
+								"minLength": 1
+							},
+							"verdict": {
+								"type": "string",
+								"enum": [
+									"passed",
+									"failed",
+									"could_not_check",
+									"waiting_on_human"
+								]
+							},
+							"evidence": {
+								"type": "string"
+							},
+							"reason": {
+								"type": "string"
+							},
+							"human_instructions": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"verdict"
+						]
+					},
+					"description": "Per-check post-deploy verdicts matching each check item by id (preferred) or description. Use 'passed' with concrete proof in evidence, 'failed' with what broke in evidence, 'could_not_check' with a free-text reason (DevSpec offers unsettled items once to another connected agent before moving remaining open checks to Waiting on you), or 'waiting_on_human' with plain-English human_instructions telling a maintainer what to check, where to look, and what good looks like."
+				},
+				"human_instructions": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Plain-English instructions for a maintainer on what to check, where to look, and what good looks like when recording post_deploy_verdict: 'waiting_on_human' or 'could_not_check'."
 				},
 				"post_deploy_findings": {
 					"type": "string",
 					"minLength": 1,
-					"description": "When recording a post-deploy check outcome (`post_deploy_verdict`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when `post_deploy_verdict` is 'failed'). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); a 'passed' verdict has no limit."
+					"description": "When recording a post-deploy check outcome (`post_deploy_verdict` or `check_results`): concrete live verification evidence from the deployed tracking-branch environment (or what broke when failing, or why you could not check, or why the update is superseded/removed). On a 'failed' verdict they are copied into the Held back entry's rollback timeline, so they must meet its rules (at most 2,000 characters after trimming); other verdicts have no limit."
 				},
 				"rollback_pull_request_number": {
 					"anyOf": [
@@ -9984,11 +10266,11 @@ export const MCP_CATALOG: CatalogEntry[] = [
 							"pattern": "^#?\\d+$"
 						}
 					],
-					"description": "When `post_deploy_verdict` is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': the pull request number of the clean revert pull request into the tracking branch that restores the previous dependency manifest and lockfile state."
 				},
 				"held_back_reason": {
 					"type": "string",
-					"description": "When `post_deploy_verdict` is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': optional concise summary for the Held back inventory entry's purpose (up to 400 characters). Defaults to the live failure findings."
 				},
 				"blocker_kind": {
 					"type": "string",
@@ -9998,7 +10280,31 @@ export const MCP_CATALOG: CatalogEntry[] = [
 						"code_adaptation",
 						"coordinated_rollout"
 					],
-					"description": "When `post_deploy_verdict` is 'failed': optional causal blocker classification for the resulting Held back entry."
+					"description": "When `post_deploy_verdict` or a check result is 'failed': optional causal blocker classification for the resulting Held back entry."
+				},
+				"superseded_by_review_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the newer dependency review on the tracking branch that superseded this one. DevSpec verifies it actually merged onto the tracking branch."
+				},
+				"superseded_by_pull_request_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the merged pull request on the tracking branch that replaced or removed this dependency."
+				},
+				"superseded_by_pull_request_number": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "string",
+							"pattern": "^#?\\d+$"
+						}
+					],
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': pull request number (in the same repository) that merged onto the tracking branch and replaced or removed this dependency."
+				},
+				"superseded_by_task_id": {
+					"type": "string",
+					"description": "When `post_deploy_verdict` is 'superseded' or 'removed_from_branch': UUID of the task whose merged pull request or landed commit on the tracking branch replaced or removed this dependency."
 				},
 				"project_id": {
 					"description": "Project UUID. Wins over pinned_project_id and git_remote, except that the connection your client signed in as, or a record the call names, sets the project, and a project_id that disagrees is refused. Omit it when you can reach only one project, or when the folder pin or git remote identifies it.",
@@ -23068,8 +23374,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
 ];
 
 export const CATALOG_COUNTS = {
-	total: 120,
-	model: 107,
+	total: 121,
+	model: 108,
 	pump: 12,
 	never_model: 1,
 } as const;

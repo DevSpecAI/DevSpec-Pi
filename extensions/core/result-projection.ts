@@ -82,6 +82,10 @@ const FULL_READ_VERBS = new Set([
 	"revise_inventory_entry",
 	"retract_inventory_entry",
 	"manage_inventory_connections",
+	// Project-wide Dependencies lifecycle read (DevSpecV2 task 4e9ae79d): already explicitly
+	// paginated per section and carries per-check items, human_instructions, superseded_by links,
+	// and knock-on blocker chains that must stay intact for parity with Delivery's Dependencies tab.
+	"get_dependency_lifecycle",
 	// A dependency review's receipt (DevSpecV2 task f721803f): recorded for one commit, with
 	// what DevSpec knows of that commit's files and whether Merge when cleared was switched
 	// on, or refused with the reason (not the bot's pull request, moved on, other files).

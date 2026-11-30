@@ -3,13 +3,13 @@
  * GENERATED — do not edit by hand.
  * Source: each tool's one definition in DevSpecV2 (packages/core/src/mcp/tools) via scripts/generate-mcp-catalog.mjs
  * Schema fingerprint: 226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3
- * Description fingerprint: 5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246
- * Regenerated: 2026-11-29T22:52:44.527Z
+ * Description fingerprint: b26139128f91744d3dfb744b8deb88a8c618eda72dca6a067c1934858e7f2510
+ * Regenerated: 2026-11-29T23:50:58.720Z
  */
 export const MCP_CATALOG_FINGERPRINT = "226c274960aea4df5c24a215665b28398f96a25c60e2bbd14a404938526ceeb3";
-export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "5b4083dd58bc118e83426e22d90db3d293a8d6c3860a6291335ffb013be79246";
-export const MCP_CATALOG_GENERATED_AT = "2026-11-29T22:52:44.528Z";
-export const TOOL_CATALOG_VERSION = "5aaaa2f8a1ba30bcb8a56aeec8c42d1daa55c468324c57e6daa06e0f175e0ead";
+export const MCP_CATALOG_DESCRIPTION_FINGERPRINT = "b26139128f91744d3dfb744b8deb88a8c618eda72dca6a067c1934858e7f2510";
+export const MCP_CATALOG_GENERATED_AT = "2026-11-29T23:50:58.720Z";
+export const TOOL_CATALOG_VERSION = "41460bbbc6b8dcf13e792bbd772fb15b8a9b33ad387a1ab6771c735d668eda80";
 export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "add_commit_reference",
@@ -506,7 +506,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "retract_requirement",
 		"name": "retract requirement",
-		"description": "Retract a requirement that no longer stands and that nothing replaces. It is kept and marked retracted with full version history preserved: active lists stop returning it, and search excludes it unless include_superseded is set; get_requirement still reads it. Uses the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead retracts directly (outcome committed), while a peer Maintainer retracting another Maintainer's requirement — or a Contributor or Reviewed Contributor — queues a proposal (outcome queued_for_review) waiting on that owner's or the Project Lead's OK.",
+		"description": "Retract a requirement that no longer stands and that nothing replaces. It is kept and marked retracted with full version history preserved: active lists stop returning it, and search excludes it unless include_superseded is set; get_requirement still reads it. Retraction keeps peer-reversal protection: the requirement's creator or the Project Lead retracts directly (outcome committed), while a peer Maintainer retracting another Maintainer's requirement — or a Contributor or Reviewed Contributor — queues a proposal (outcome queued_for_review) waiting on that creator's or the Project Lead's OK.",
 		"intent": "retract retire end withdraw requirement no longer stands"
 	},
 	{
@@ -572,7 +572,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "supersede_requirement",
 		"name": "supersede requirement",
-		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Updating, superseding, and retracting a requirement use the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead applies changes (with wording changes accepted as pending_checks beside the effective requirement until its checks clear), while a peer Maintainer editing another Maintainer's requirement — or a Contributor or Reviewed Contributor — creates a pending version (outcome queued_for_review) waiting on that owner's or the Project Lead's OK, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
 		"intent": "replace supersede requirement new version changed obligation scope exceptions"
 	},
 	{
@@ -620,7 +620,7 @@ export const TOOL_SEARCH_DOCUMENTS = [
 	{
 		"id": "update_requirement",
 		"name": "update requirement",
-		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Uses the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead applies changes (with wording changes accepted as pending_checks beside the effective requirement until its checks clear), while a peer Maintainer editing another Maintainer's requirement — or a Contributor or Reviewed Contributor — creates a pending version (outcome queued_for_review) leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
 		"intent": "update edit refine wording summary tags ai_instructions existing requirement"
 	},
 	{
@@ -12560,7 +12560,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "supersede_requirement",
 		"label": "DevSpec: Supersede Requirement",
-		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Updating, superseding, and retracting a requirement use the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead applies changes (with wording changes accepted as pending_checks beside the effective requirement until its checks clear), while a peer Maintainer editing another Maintainer's requirement — or a Contributor or Reviewed Contributor — creates a pending version (outcome queued_for_review) waiting on that owner's or the Project Lead's OK, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Replace a requirement with a new version when the obligation, scope, or exceptions themselves have changed. Read the current requirement in full with get_requirement first. Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies replacements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
 		"searchIntent": "replace supersede requirement new version changed obligation scope exceptions",
 		"modelInputSchema": {
 			"type": "object",
@@ -12808,7 +12808,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "update_requirement",
 		"label": "DevSpec: Update Requirement",
-		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Uses the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead applies changes (with wording changes accepted as pending_checks beside the effective requirement until its checks clear), while a peer Maintainer editing another Maintainer's requirement — or a Contributor or Reviewed Contributor — creates a pending version (outcome queued_for_review) leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
+		"description": "Refine an existing requirement without replacing its intent: adjust its tags, confidence, affected_files, delivering_task_id, or ai_instructions in place, or refine its title, trigger-oriented summary, or body (which mints a new version in the thread while preserving full version history). Project-wide Maintainer stewardship applies: any Maintainer or the Project Lead applies refinements directly (with wording changes accepted as pending_checks beside the effective requirement until its checks clear, notifying the creator when someone else edits it), while a Contributor or Reviewed Contributor creates a pending version (outcome queued_for_review) waiting on a Maintainer or the Project Lead, leaving the current effective requirement unchanged. Requirements holds rare, binding, checkable product promises a person agreed to. When an entry clearly belongs somewhere else, nothing is saved and the reply's outcome is home_suggestion: follow its guidance.",
 		"searchIntent": "update edit refine wording summary tags ai_instructions existing requirement",
 		"modelInputSchema": {
 			"type": "object",
@@ -13022,7 +13022,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
 	{
 		"name": "retract_requirement",
 		"label": "DevSpec: Retract Requirement",
-		"description": "Retract a requirement that no longer stands and that nothing replaces. It is kept and marked retracted with full version history preserved: active lists stop returning it, and search excludes it unless include_superseded is set; get_requirement still reads it. Uses the shared Decision-memory ownership and authority rules: the requirement's owner or the Project Lead retracts directly (outcome committed), while a peer Maintainer retracting another Maintainer's requirement — or a Contributor or Reviewed Contributor — queues a proposal (outcome queued_for_review) waiting on that owner's or the Project Lead's OK.",
+		"description": "Retract a requirement that no longer stands and that nothing replaces. It is kept and marked retracted with full version history preserved: active lists stop returning it, and search excludes it unless include_superseded is set; get_requirement still reads it. Retraction keeps peer-reversal protection: the requirement's creator or the Project Lead retracts directly (outcome committed), while a peer Maintainer retracting another Maintainer's requirement — or a Contributor or Reviewed Contributor — queues a proposal (outcome queued_for_review) waiting on that creator's or the Project Lead's OK.",
 		"searchIntent": "retract retire end withdraw requirement no longer stands",
 		"modelInputSchema": {
 			"type": "object",

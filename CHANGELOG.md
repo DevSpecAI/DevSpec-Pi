@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.18 - 2026-11-29
+
+- **Requirement tool guidance matches project-wide Maintainer stewardship.** Pi's built-in tool catalog now reflects that any Maintainer (or the Project Lead) can directly refine, update, or supersede an active project requirement while notifying its creator, whereas retracting another Maintainer's requirement still waits on its creator or the Project Lead.
+- Update with `pi update npm:@devspecai/pi-plugin`, then restart Pi.
+
 ## 0.15.17 - 2026-11-29
 
 - **The line under Pi's prompt says what Pi is doing for DevSpec.** Beside the room and any task or automation it already showed, it now names the work under way in plain words: "Checking a task for conflicts", "Checking for stale tasks", "Fixing broken PR #74", "Fixing a broken requirement", "Running “Nightly sweep”", "Answering a room message", "Implementing" next to the task you claimed, and so on. It stays up between tool calls. When a check interrupts a task, the task comes back once the check is done, and the label goes away when Pi has nothing in hand. If DevSpec didn't say enough to be specific, Pi says what kind of work it is rather than showing an id.
